@@ -455,13 +455,25 @@ def render_contact_support(
             "Submitted messages will be saved as support tickets in NexaDocs, but no email will be sent until `SUPPORT_EMAIL` is configured."
         )
 
-    with st.form("support_ticket_form"):
-        em = st.text_input("Your email address", value=user.email if user else "", placeholder="you@example.com")
-        subj = st.text_input("Subject", placeholder="Briefly describe your request (3–160 characters)")
-        msg = st.text_area("Message", placeholder="Share details so we can help (10–4,000 characters)…", height=140)
+    # One-time confirmation banner (cleared on next navigation or refresh)
+    flash = st.session_state.pop("sup_submit_flash", None)
+    if isinstance(flash, tuple) and len(flash) == 2:
+        level, flash_msg = flash
+        if level == "success":
+            st.success(flash_msg)
+        elif level == "warning":
+            st.warning(flash_msg)
+        else:
+            st.error(flash_msg)
+
+    nonce = int(st.session_state.get("sup_form_nonce", 0))
+    with st.form(f"support_ticket_form_{nonce}"):
+        em = st.text_input("Your email address", value=user.email if user else "", placeholder="you@example.com", key=f"sup_email_{nonce}")
+        subj = st.text_input("Subject", placeholder="Briefly describe your request (3–160 characters)", key=f"sup_subj_{nonce}")
+        msg = st.text_area("Message", placeholder="Share details so we can help (10–4,000 characters)…", height=140, key=f"sup_msg_{nonce}")
         # Invisible anti-bot honeypot (CSS hides .hp-wrap; real users leave blank)
         st.markdown('<div class="hp-marker"></div>', unsafe_allow_html=True)
-        hp = st.text_input("Leave this field blank", value="", key="sup_hp_field")
+        hp = st.text_input("Leave this field blank", value="", key=f"sup_hp_{nonce}")
         sent = st.form_submit_button("Submit Support Request", type="primary", icon=":material/send:", width="stretch")
 
     if sent:
@@ -483,31 +495,18 @@ def render_contact_support(
                 message=msg,
             )
             loader.empty()
+            # Clear the form fields and show a one-time confirmation without displaying ticket history
+            st.session_state["sup_form_nonce"] = nonce + 1
             if email_ok and email_status == "sent":
-                st.success(f"{email_msg} Ticket reference: **{ticket_ref}**.")
+                st.session_state["sup_submit_flash"] = ("success", f"Your support request has been submitted. {email_msg}")
             elif email_status in ("smtp_not_configured", "not_configured"):
-                st.warning(f"Your support ticket (**{ticket_ref}**) was saved. {email_msg}")
+                st.session_state["sup_submit_flash"] = ("warning", f"Your support request has been submitted. {email_msg}")
             else:
-                st.error(f"Ticket **{ticket_ref}** was saved, but email delivery failed. {email_msg}")
+                st.session_state["sup_submit_flash"] = ("error", email_msg)
+            st.rerun()
         else:
             loader.empty()
             st.error(info_msg)
-
-    if user is not None:
-        tickets = auth.list_user_support_tickets(user.user_id)
-        if tickets:
-            st.markdown('<div class="section-label" style="margin-top:1rem;">Your Submitted Support Tickets</div>', unsafe_allow_html=True)
-            rows = "".join(
-                f'<tr><td class="mono" style="font-weight:600;">{_esc(t["ticket_ref"])}</td>'
-                f'<td>{_esc(t["subject"])}</td>'
-                f'<td><span class="badge badge-gold">{_esc(t["status"])}</span></td>'
-                f'<td class="mono" style="font-size:0.75rem;color:var(--text-secondary);">{_esc(t["created_at"])}</td></tr>'
-                for t in tickets
-            )
-            st.markdown(
-                f'<div class="saas-table-wrap"><table class="saas-table"><thead><tr><th>Reference</th><th>Subject</th><th>Status</th><th>Submitted</th></tr></thead><tbody>{rows}</tbody></table></div>',
-                unsafe_allow_html=True,
-            )
 
     st.markdown('<div class="section-label" style="margin-top:1rem;">Quick FAQ</div>', unsafe_allow_html=True)
     for question, answer in FAQ_ITEMS[:4]:
@@ -564,37 +563,65 @@ def render_info_page(
 
 
 # ---------------------------------------------------------------------------
-# Structured 4-Column Footer (PRODUCT | HELP | LEGAL | ACCOUNT)
+# Footer: Full 4-Column on Landing/Public, Compact Legal+FAQ Inside App
 # ---------------------------------------------------------------------------
+_LINKEDIN_ATTRIBUTION_HTML = (
+    '<div class="nexa-dev-attr">'
+    '<a href="https://www.linkedin.com/in/prathyush-cm-6208b0320/" '
+    'target="_blank" rel="noopener noreferrer">Developed by Prathyush</a>'
+    '</div>'
+)
+
+
 def render_footer(
     *,
     authenticated: bool,
     start_tour: Callable[[], None],
     sign_out: Callable[[], None],
 ) -> None:
-    scope = "auth" if authenticated else "pub"
     st.markdown('<div class="nexa-footer-wrap"></div>', unsafe_allow_html=True)
-    c1, c2, c3, c4 = st.columns(4)
+    sup_email = get_support_email()
+    sup_part = f" · Support: {_esc(sup_email)}" if sup_email else ""
 
+    if authenticated:
+        # Compact authenticated footer: Privacy Policy, Terms of Service, FAQ only
+        _, c_priv, c_terms, c_faq, _ = st.columns([1.4, 1.0, 1.0, 0.7, 1.4], vertical_alignment="center")
+        for col, label, target in (
+            (c_priv, "Privacy Policy", "privacy"),
+            (c_terms, "Terms of Service", "terms"),
+            (c_faq, "FAQ", "faq"),
+        ):
+            with col:
+                st.markdown('<div class="footer-compact-marker"></div>', unsafe_allow_html=True)
+                st.button(
+                    label,
+                    key=f"ftr_auth_compact_{target}",
+                    width="stretch",
+                    on_click=_go,
+                    args=(target, authenticated, start_tour, sign_out),
+                    kwargs={"do_rerun": False},
+                )
+        st.markdown(
+            f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.{sup_part}</div>'
+            f'{_LINKEDIN_ATTRIBUTION_HTML}',
+            unsafe_allow_html=True,
+        )
+        return
+
+    # Full 4-column footer on public landing & unauthenticated pages
+    c1, c2, c3, c4 = st.columns(4)
     groups: list[tuple[Any, str, list[tuple[str, str]]]] = [
         (c1, "PRODUCT", [("About NexaDocs", "about"), ("Features", "#features"), ("How It Works", "#how-it-works")]),
         (c2, "HELP", [("How to Use NexaDocs", "how_to_use"), ("Product Tour", "__tour__"), ("FAQ", "faq"), ("Contact & Support", "contact")]),
         (c3, "LEGAL", [("Privacy Policy", "privacy"), ("Terms of Service", "terms"), ("Data Deletion", "data_deletion")]),
-        (
-            c4,
-            "ACCOUNT",
-            [("Profile", "Settings"), ("Settings", "Settings"), ("Sign Out", "__signout__")]
-            if authenticated
-            else [("Sign In", "signin"), ("Create Account", "signup")],
-        ),
+        (c4, "ACCOUNT", [("Sign In", "signin"), ("Create Account", "signup")]),
     ]
 
     for col, heading, items in groups:
         with col:
             st.markdown(f'<div class="footer-col-marker"></div><div class="footer-heading">{heading}</div>', unsafe_allow_html=True)
             for idx, (label, target) in enumerate(items):
-                # Use on_click callback so navigation runs in a single script pass (no double rerun)
-                btn_key = f"ftr_{scope}_{heading.lower()}_{idx}"
+                btn_key = f"ftr_pub_{heading.lower()}_{idx}"
                 st.button(
                     label,
                     key=btn_key,
@@ -604,9 +631,8 @@ def render_footer(
                     kwargs={"do_rerun": False},
                 )
 
-    sup_email = get_support_email()
-    sup_part = f" · Support: {_esc(sup_email)}" if sup_email else ""
     st.markdown(
-        f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.{sup_part}</div>',
+        f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.{sup_part}</div>'
+        f'{_LINKEDIN_ATTRIBUTION_HTML}',
         unsafe_allow_html=True,
     )

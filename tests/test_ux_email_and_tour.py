@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+import smtplib
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -12,6 +13,7 @@ from src.auth.supabase_auth_service import SupabaseAuthService
 from src.utils import email_service
 
 ROOT = Path(__file__).resolve().parent.parent
+EXPECTED_FAILURE_MSG = "Your support ticket was saved, but email delivery failed. Please try again later."
 
 
 def test_support_email_rejects_placeholders_and_accepts_real(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -21,6 +23,31 @@ def test_support_email_rejects_placeholders_and_accepts_real(monkeypatch: pytest
 
     monkeypatch.setattr(email_service, "read_config_value", lambda k, d="": "real-owner@mydomain.org" if k == "SUPPORT_EMAIL" else d)
     assert email_service.get_support_email() == "real-owner@mydomain.org"
+
+
+def test_read_config_value_preserves_toml_false_boolean(monkeypatch: pytest.MonkeyPatch) -> None:
+    import streamlit as st
+
+    monkeypatch.setattr(st, "secrets", {"SMTP_USE_TLS": False, "SMTP_PORT": 465})
+    assert email_service.read_config_value("SMTP_USE_TLS", "true") == "False"
+    assert email_service.read_config_value("SMTP_PORT", "587") == "465"
+
+
+def test_get_smtp_config_partial_logs_missing_names_only(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    values = {"SMTP_HOST": "smtp.test.local", "SMTP_USERNAME": "sender@test.local", "SMTP_PASSWORD": ""}
+    monkeypatch.setattr(email_service, "read_config_value", lambda k, d="": values.get(k, d))
+
+    with caplog.at_level(logging.WARNING, logger="nexadocs.email"):
+        assert email_service.get_smtp_config() is None
+
+    assert "SMTP_PASSWORD" in caplog.text
+    assert "sender@test.local" not in caplog.text
+    status = email_service.check_smtp_status()
+    assert status["smtp_configured"] is False
+    assert status["missing_vars"] == ["SMTP_PASSWORD"]
+    assert status["mode"] == "unconfigured"
 
 
 def test_send_support_email_uses_exact_recipient_and_reports_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -39,7 +66,188 @@ def test_send_support_email_uses_exact_recipient_and_reports_honestly(monkeypatc
     )
     assert not ok2 and code2 == "smtp_not_configured" and "help@nexadocs.org" in msg2
 
-    # 3. SMTP configured -> sends strictly to get_support_email() & strips CRLF header injection
+    # 3. SMTP configured (port 587 STARTTLS) -> sends strictly to get_support_email() & strips CRLF header injection
+    sent_messages = []
+    events: list[str] = []
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=None) -> None:
+            events.append(f"init:{host}:{port}:{timeout}")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def ehlo(self):
+            events.append("ehlo")
+
+        def starttls(self, context=None):
+            events.append(f"starttls:{context is not None}")
+
+        def login(self, user, pwd):
+            events.append(f"login:{user}")
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+            return {}
+
+    monkeypatch.setattr(
+        email_service,
+        "get_smtp_config",
+        lambda: {"host": "smtp.test.local", "port": 587, "username": "u", "password": "secret-password-xyz", "from_email": "bot@nexadocs.org", "use_tls": True},
+    )
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _FakeSMTP)
+    ok3, code3, msg3 = email_service.send_support_email(
+        ticket_ref="NX-3",
+        sender_email="user@test.org\r\nBcc: evil@attacker.org",
+        subject="Hello\r\nInjected",
+        message="Real message body\nLine two",
+    )
+    assert ok3 and code3 == "sent" and "help@nexadocs.org" in msg3
+    assert events == ["init:smtp.test.local:587:15", "ehlo", "starttls:True", "ehlo", "login:u"]
+    assert len(sent_messages) == 1
+    sent_msg = sent_messages[0]
+    assert sent_msg["To"] == "help@nexadocs.org"
+    assert sent_msg["From"] == "bot@nexadocs.org"
+    assert sent_msg["Date"] is not None
+    assert sent_msg["Message-ID"] is not None
+    assert "\r" not in sent_msg["Subject"] and "\n" not in sent_msg["Subject"]
+    assert "NX-3" in sent_msg["Subject"]
+    assert "Bcc" not in sent_msg
+    body_text = sent_msg.get_content()
+    assert "Reference: NX-3" in body_text
+    assert "Real message body\nLine two" in body_text
+
+    # 4. SMTP port 465 uses SMTP_SSL EVEN WHEN SMTP_USE_TLS is True
+    ssl_events: list[str] = []
+
+    class _FakeSMTPSSL:
+        def __init__(self, host, port, timeout=None, context=None) -> None:
+            ssl_events.append(f"ssl_init:{host}:{port}:{timeout}:{context is not None}")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def ehlo(self):
+            ssl_events.append("ehlo")
+
+        def login(self, user, _pwd):
+            ssl_events.append(f"login:{user}")
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+            return {}
+
+    monkeypatch.setattr(
+        email_service,
+        "get_smtp_config",
+        lambda: {"host": "smtp.gmail.com", "port": 465, "username": "u@gmail.com", "password": "secret-password-xyz", "from_email": "u@gmail.com", "use_tls": True},
+    )
+    monkeypatch.setattr(email_service.smtplib, "SMTP_SSL", _FakeSMTPSSL)
+    monkeypatch.setattr(email_service.smtplib, "SMTP", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Must use SMTP_SSL on port 465")))
+    ok_ssl, code_ssl, msg_ssl = email_service.send_support_email(
+        ticket_ref="NX-SSL", sender_email="caller@test.org", subject="SSL Test", message="Port 465 SSL body"
+    )
+    assert ok_ssl and code_ssl == "sent" and "help@nexadocs.org" in msg_ssl
+    assert ssl_events == ["ssl_init:smtp.gmail.com:465:15:True", "ehlo", "login:u@gmail.com"]
+    assert sent_messages[-1]["Reply-To"] == "caller@test.org"
+    assert "From: caller@test.org" in sent_messages[-1].get_content()
+
+
+def test_send_support_email_handles_refused_auth_and_network_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret_pwd = "super-secret-smtp-password-999"
+    monkeypatch.setattr(email_service, "get_support_email", lambda: "help@nexadocs.org")
+    monkeypatch.setattr(
+        email_service,
+        "get_smtp_config",
+        lambda: {"host": "smtp.test.local", "port": 587, "username": "u", "password": secret_pwd, "from_email": "bot@nexadocs.org", "use_tls": True},
+    )
+
+    # 1. Refused recipient returned by send_message() -> MUST NOT report sent!
+    class _RefusingSMTP:
+        def __init__(self, *_a, **_kw) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, *_a):
+            pass
+
+        def send_message(self, _msg):
+            return {"help@nexadocs.org": (550, b"Mailbox unavailable")}
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _RefusingSMTP)
+    with caplog.at_level(logging.WARNING, logger="nexadocs.email"):
+        ok_ref, code_ref, msg_ref = email_service.send_support_email(
+            ticket_ref="NX-REF", sender_email="u@test.org", subject="Help", message="Body text here."
+        )
+    assert not ok_ref and code_ref == "failed" and msg_ref == EXPECTED_FAILURE_MSG
+    assert "refused_count=1" in caplog.text
+    assert secret_pwd not in caplog.text
+
+    # 2. Incorrect credentials -> SMTPAuthenticationError logged safely without password
+    class _AuthFailSMTP(_RefusingSMTP):
+        def login(self, *_a):
+            raise smtplib.SMTPAuthenticationError(535, f"Bad credentials {secret_pwd}".encode("utf-8"))
+
+    caplog.clear()
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _AuthFailSMTP)
+    with caplog.at_level(logging.WARNING, logger="nexadocs.email"):
+        ok_auth, code_auth, msg_auth = email_service.send_support_email(
+            ticket_ref="NX-AUTH", sender_email="u@test.org", subject="Help", message="Body text here."
+        )
+    assert not ok_auth and code_auth == "failed" and msg_auth == EXPECTED_FAILURE_MSG
+    assert "SMTPAuthenticationError" in caplog.text
+    assert "535" in caplog.text
+    assert secret_pwd not in caplog.text
+    assert secret_pwd not in msg_auth
+
+    # 3. Network timeout / connection error -> failed with exact message
+    def _timeout(*_a, **_kw):
+        raise TimeoutError("SMTP timed out")
+
+    caplog.clear()
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _timeout)
+    with caplog.at_level(logging.WARNING, logger="nexadocs.email"):
+        ok_net, code_net, msg_net = email_service.send_support_email(
+            ticket_ref="NX-NET", sender_email="u@test.org", subject="Help", message="Body text here."
+        )
+    assert not ok_net and code_net == "failed" and msg_net == EXPECTED_FAILURE_MSG
+    assert "TimeoutError" in caplog.text
+
+    # 4. Generic SMTPException -> failed with exact message
+    class _SMTPExc(_RefusingSMTP):
+        def send_message(self, _msg):
+            raise smtplib.SMTPException("relay denied")
+
+    caplog.clear()
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _SMTPExc)
+    with caplog.at_level(logging.WARNING, logger="nexadocs.email"):
+        ok_exc, code_exc, msg_exc = email_service.send_support_email(
+            ticket_ref="NX-EXC", sender_email="u@test.org", subject="Help", message="Body text here."
+        )
+    assert not ok_exc and code_exc == "failed" and msg_exc == EXPECTED_FAILURE_MSG
+    assert "SMTPException" in caplog.text
+
+
+def test_send_support_email_missing_sender_sets_not_provided(monkeypatch: pytest.MonkeyPatch) -> None:
     sent_messages = []
 
     class _FakeSMTP:
@@ -55,7 +263,7 @@ def test_send_support_email_uses_exact_recipient_and_reports_honestly(monkeypatc
         def ehlo(self):
             pass
 
-        def starttls(self):
+        def starttls(self, context=None):
             pass
 
         def login(self, *_a):
@@ -63,34 +271,21 @@ def test_send_support_email_uses_exact_recipient_and_reports_honestly(monkeypatc
 
         def send_message(self, msg):
             sent_messages.append(msg)
+            return {}
 
+    monkeypatch.setattr(email_service, "get_support_email", lambda: "help@nexadocs.org")
     monkeypatch.setattr(
         email_service,
         "get_smtp_config",
         lambda: {"host": "smtp.test.local", "port": 587, "username": "u", "password": "p", "from_email": "bot@nexadocs.org", "use_tls": True},
     )
     monkeypatch.setattr(email_service.smtplib, "SMTP", _FakeSMTP)
-    ok3, code3, msg3 = email_service.send_support_email(
-        ticket_ref="NX-3",
-        sender_email="user@test.org\r\nBcc: evil@attacker.org",
-        subject="Hello\r\nInjected",
-        message="Real message body",
+    ok, code, _ = email_service.send_support_email(
+        ticket_ref="NX-NOSENDER", sender_email="", subject="No sender", message="Complete message text."
     )
-    assert ok3 and code3 == "sent" and "help@nexadocs.org" in msg3
-    assert len(sent_messages) == 1
-    assert sent_messages[0]["To"] == "help@nexadocs.org"
-    assert "\r" not in sent_messages[0]["Subject"] and "\n" not in sent_messages[0]["Subject"]
-    assert "Bcc" not in sent_messages[0]
-
-    # 4. SMTP failure -> failed (never fakes sent!)
-    def _boom(*_a, **_kw):
-        raise RuntimeError("SMTP auth failed")
-
-    monkeypatch.setattr(email_service.smtplib, "SMTP", _boom)
-    ok4, code4, msg4 = email_service.send_support_email(
-        ticket_ref="NX-4", sender_email="u@test.org", subject="Help", message="Body text here."
-    )
-    assert not ok4 and code4 == "failed" and "could not deliver" in msg4.lower()
+    assert ok and code == "sent"
+    assert "Reply-To" not in sent_messages[0]
+    assert "From: Not provided" in sent_messages[0].get_content()
 
 
 def test_app_base_url_blocks_localhost_in_production(monkeypatch: pytest.MonkeyPatch) -> None:

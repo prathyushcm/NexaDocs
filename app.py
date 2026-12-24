@@ -341,6 +341,8 @@ def _clear_private_user_state() -> None:
         "last_scrolled_tour_step",
         "auth_profile",
         "auth_verified_at",
+        "sup_submit_flash",
+        "sup_form_nonce",
         "recovery_session",
         "recovery_error",
     ):
@@ -353,7 +355,7 @@ def _clear_private_user_state() -> None:
                 st.session_state[key] = set()
             elif key in ("tour_active", "tour_prompt_dismissed"):
                 st.session_state[key] = False
-            elif key == "tour_step":
+            elif key in ("tour_step", "sup_form_nonce"):
                 st.session_state[key] = 0
             elif key == "last_scrolled_tour_step":
                 st.session_state[key] = -1
@@ -1054,16 +1056,39 @@ def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> s
 
     /* Unobstructed Native Streamlit Dropzone — Full Primary Upload Target */
     [data-testid="stFileUploader"] {{ margin-top: 0 !important; }}
+    [data-testid="stFileUploader"] > label {{ display: none !important; }}
     [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] {{
         background: var(--bg-card) !important;
         border: 2px dashed var(--gold-border) !important;
         border-radius: var(--radius-lg) !important;
-        min-height: 200px !important;
-        padding: 2.1rem 1.8rem !important;
+        min-height: 235px !important;
+        padding: 2.15rem 1.75rem !important;
         display: flex !important; flex-direction: column !important;
-        align-items: center !important; justify-content: center !important; gap: 0.55rem !important;
+        align-items: center !important; justify-content: center !important; gap: 0.72rem !important;
         cursor: pointer !important; text-align: center !important;
-        transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease !important;
+        position: relative !important;
+        transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]::before {{
+        content: "+" !important;
+        order: 1 !important;
+        width: 56px !important;
+        height: 56px !important;
+        border-radius: 999px !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        background: var(--gold-tint) !important;
+        border: 1.5px solid var(--gold) !important;
+        color: var(--gold) !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        font-size: 32px !important;
+        font-weight: 300 !important;
+        line-height: 1 !important;
+        padding-bottom: 2px !important;
+        box-shadow: 0 4px 16px rgba(198, 161, 91, 0.16) !important;
+        pointer-events: none !important;
+        transition: transform 0.18s ease, background 0.18s ease, box-shadow 0.18s ease !important;
     }}
     [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:hover,
     [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:focus-within {{
@@ -1071,27 +1096,163 @@ def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> s
         background: var(--bg-card-hover) !important;
         box-shadow: 0 0 0 4px var(--focus-ring) !important;
     }}
-    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > div:not([data-testid]) {{
-        background: var(--bg-card-hover) !important;
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:hover::before,
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:focus-within::before {{
+        transform: scale(1.06) !important;
+        background: rgba(198, 161, 91, 0.22) !important;
+        box-shadow: 0 6px 20px rgba(198, 161, 91, 0.26) !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] {{
+        order: 2 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        gap: 0.22rem !important;
+        margin: 0 !important;
+        pointer-events: none !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"]::before {{
+        content: "Drag & drop your files here" !important;
+        display: block !important;
+        font-size: 1rem !important;
+        font-weight: 700 !important;
+        letter-spacing: -0.01em !important;
+        color: var(--text-primary) !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] span,
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] small,
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"] div {{
+        color: var(--text-secondary) !important;
+        font-size: 0.8rem !important;
+        margin: 0 !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span {{
+        order: 3 !important;
+        margin-top: 0.2rem !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) {{
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: center !important;
+        min-height: 96px !important;
+        padding: 1rem 1.2rem !important;
+        gap: 0.7rem !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"])::before {{
+        display: none !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) [data-testid="stFileUploaderDropzoneInstructions"]::before {{
+        display: none !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) [data-testid="stBaseButton-borderlessIcon"] {{
+        background: var(--gold-tint) !important;
+        background-image: none !important;
+        border: 1.5px solid var(--gold) !important;
+        border-radius: 999px !important;
+        min-width: 40px !important;
+        min-height: 40px !important;
+        width: 40px !important;
+        height: 40px !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
         color: var(--gold) !important;
-        border-radius: var(--radius-lg) !important;
+        box-shadow: 0 2px 10px rgba(198, 161, 91, 0.18) !important;
+        transition: transform 0.14s ease, background 0.14s ease !important;
     }}
-    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > div:not([data-testid]) * {{
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) [data-testid="stBaseButton-borderlessIcon"] *,
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) [data-testid="stBaseButton-borderlessIcon"] [data-testid="stIconMaterial"] {{
         color: var(--gold) !important;
+        font-family: 'Material Symbols Rounded' !important;
+        font-size: 20px !important;
     }}
-    [data-testid="stFileUploader"] section small,
-    [data-testid="stFileUploader"] section span,
-    [data-testid="stFileUploader"] section p,
-    [data-testid="stFileUploader"] section div {{ color: var(--text-secondary) !important; }}
-    [data-testid="stFileUploader"] section svg {{ color: var(--gold) !important; fill: currentColor !important; }}
-    [data-testid="stFileUploader"] section button {{
-        background: linear-gradient(145deg, #C6A15B 0%, #A98543 100%) !important;
-        color: #101010 !important; border: 1px solid #A98543 !important;
-        font-weight: 600 !important; border-radius: var(--radius-sm) !important;
-        min-height: 40px !important; padding: 0.45rem 1.2rem !important;
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) [data-testid="stBaseButton-borderlessIcon"]:hover {{
+        background: rgba(198, 161, 91, 0.24) !important;
+        transform: scale(1.06) !important;
     }}
-    [data-testid="stFileUploader"] section button *,
-    [data-testid="stFileUploader"] section button span {{ color: #101010 !important; }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) > div {{
+        display: flex !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 0.7rem !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button {{
+        background-color: #C6A15B !important;
+        background-image: linear-gradient(145deg, #C6A15B 0%, #A98543 100%) !important;
+        color: #101010 !important;
+        border: 1px solid #A98543 !important;
+        font-weight: 600 !important;
+        font-size: 0.86rem !important;
+        border-radius: var(--radius-sm) !important;
+        min-height: 42px !important;
+        padding: 0.5rem 1.4rem !important;
+        box-shadow: var(--gold-shadow) !important;
+        transition: transform 0.14s ease, filter 0.14s ease !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button:hover {{
+        filter: brightness(1.06) !important;
+        transform: translateY(-1px) !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button *,
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button span,
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button p {{
+        color: #101010 !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button [data-testid="stIconMaterial"] {{
+        color: #101010 !important;
+        font-family: 'Material Symbols Rounded' !important;
+        font-size: 18px !important;
+    }}
+    [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] > span > button svg {{
+        color: #101010 !important;
+        stroke: #101010 !important;
+        fill: none !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileChipDeleteBtn"] button,
+    [data-testid="stFileUploader"] [data-testid="stFileChips"] button {{
+        background: transparent !important;
+        background-image: none !important;
+        border: none !important;
+        box-shadow: none !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 28px !important;
+        min-width: 28px !important;
+        padding: 0.2rem !important;
+        color: var(--text-secondary) !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileChipDeleteBtn"] button:hover,
+    [data-testid="stFileUploader"] [data-testid="stFileChips"] button:hover {{
+        color: var(--gold) !important;
+        background: transparent !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileChipDeleteBtn"] button svg,
+    [data-testid="stFileUploader"] [data-testid="stFileChips"] button svg {{
+        color: currentColor !important;
+        fill: currentColor !important;
+        stroke: none !important;
+    }}
+    [data-testid="stFileUploader"] [data-testid="stFileChips"] button [data-testid="stIconMaterial"] {{
+        color: currentColor !important;
+        font-family: 'Material Symbols Rounded' !important;
+    }}
+    @media (max-width: 640px) {{
+        [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"] {{
+            min-height: 195px !important;
+            padding: 1.5rem 1rem !important;
+        }}
+        [data-testid="stFileUploader"] section[data-testid="stFileUploaderDropzone"]::before {{
+            width: 48px !important;
+            height: 48px !important;
+            font-size: 28px !important;
+        }}
+        [data-testid="stFileUploader"] [data-testid="stFileUploaderDropzoneInstructions"]::before {{
+            font-size: 0.92rem !important;
+        }}
+    }}
     [data-testid="stFileChips"] {{ background: transparent !important; }}
     [data-testid="stFileChips"] > div > div {{ background: var(--bg-secondary) !important; border: 1px solid var(--gold-border) !important; border-radius: 10px !important; }}
     [data-testid="stFileChips"] > div > div > div {{ background: transparent !important; border: none !important; }}
@@ -1210,6 +1371,19 @@ def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> s
         color: var(--gold); margin: 0 0 0.4rem 0.25rem;
     }}
     .nexa-footer-copy {{ font-size: 0.74rem; color: var(--text-muted); margin-top: 0.9rem; padding-top: 0.75rem; border-top: 1px solid var(--border-subtle); text-align: center; }}
+    .nexa-dev-attr {{ font-size: 0.74rem; color: var(--text-secondary); margin-top: 0.45rem; padding-bottom: 0.2rem; text-align: center; }}
+    .nexa-dev-attr a {{ color: var(--gold); text-decoration: none; font-weight: 600; transition: opacity 0.15s ease, color 0.15s ease; }}
+    .nexa-dev-attr a:hover {{ text-decoration: underline; opacity: 0.88; }}
+    div[data-testid="stColumn"]:has(.footer-compact-marker) .stButton > button {{
+        border: none !important; background: transparent !important; box-shadow: none !important;
+        color: var(--text-secondary) !important; font-size: 0.8rem !important; font-weight: 500 !important;
+        justify-content: center !important; text-align: center !important;
+        min-height: 30px !important; padding: 0.2rem 0.5rem !important;
+    }}
+    div[data-testid="stColumn"]:has(.footer-compact-marker) .stButton > button:hover {{
+        color: var(--gold) !important; background: transparent !important; border: none !important;
+    }}
+    .footer-compact-marker {{ display: none !important; }}
     div[data-testid="stColumn"]:has(.footer-col-marker) .stButton > button {{
         border: none !important; background: transparent !important; box-shadow: none !important;
         color: var(--text-secondary) !important; font-size: 0.8rem !important; font-weight: 500 !important;
