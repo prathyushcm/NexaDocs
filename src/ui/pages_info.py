@@ -12,7 +12,7 @@ from typing import Any, Callable
 import streamlit as st
 
 from src.auth.auth_service import AuthService, UserProfile
-from src.utils.email_service import get_support_email, read_config_value, send_support_email
+from src.utils.email_service import check_smtp_status, read_config_value, send_support_email
 
 PRIVACY_POLICY_VERSION = os.getenv("PRIVACY_POLICY_VERSION", "1.0.0")
 PRIVACY_EFFECTIVE_DATE = "2026-12-23"
@@ -305,9 +305,8 @@ def render_privacy_policy(
             )
 
     op_name = _operator_name() or "NexaDocs"
-    sup_email = get_support_email()
     jurisdiction = _legal_jurisdiction() or "applicable local law"
-    contact_line = f"`{sup_email}`" if sup_email else "the **Contact & Support** page"
+    contact_line = "Contact & Support page"
     with st.container(border=True):
         st.markdown(
             f"**Data Controller:** `{op_name}` · **Privacy Contact:** {contact_line} · **Jurisdiction:** `{jurisdiction}`\n\n"
@@ -339,7 +338,7 @@ def render_privacy_policy(
             "**12. Incident and Breach Handling**\n"
             "Suspected unauthorized access is contained by revoking sessions and rotating secrets, investigated via minimal non-PII security logs, remediated, and notified according to applicable legal requirements.\n\n"
             "**13. Privacy Contact and Grievance Process**\n"
-            f"Submit privacy inquiries or grievances via {contact_line} or the **Contact & Support** page (retaining your `NX-` ticket reference).\n\n"
+            f"Submit privacy inquiries or grievances via the {contact_line} (retaining your `NX-` ticket reference).\n\n"
             "**14. Policy Update History**\n"
             f"| Version | Effective Date | Summary |\n| --- | --- | --- |\n| `{PRIVACY_POLICY_VERSION}` | `{PRIVACY_EFFECTIVE_DATE}` | Initial versioned Privacy Policy with registration acknowledgement tracking. |\n\n"
             f"**15. Effective Date**\nEffective as of **{PRIVACY_EFFECTIVE_DATE}**."
@@ -349,9 +348,8 @@ def render_privacy_policy(
 def render_terms_of_service(render_hero: Callable[..., None]) -> None:
     render_hero("lock", "Terms of Service", f"Version {TERMS_VERSION} · Effective Date: {PRIVACY_EFFECTIVE_DATE}")
     op_name = _operator_name() or "NexaDocs"
-    sup_email = get_support_email()
     jurisdiction = _legal_jurisdiction() or "applicable local law"
-    contact_line = f"`{sup_email}`" if sup_email else "the **Contact & Support** page"
+    contact_line = "Contact & Support page"
     with st.container(border=True):
         st.markdown(
             f"**Service:** `{op_name}` · **Contact:** {contact_line} · **Applicable Jurisdiction:** `{jurisdiction}`\n\n"
@@ -368,7 +366,7 @@ def render_terms_of_service(render_hero: Callable[..., None]) -> None:
             "**11. Suspension and Account Termination:** Operators may suspend or terminate accounts that violate these Terms or threaten system availability or security.\n\n"
             "**12. Data Deletion:** You may permanently delete your account under **Settings → Profile → Delete Account**. See the **Data Deletion** page for lifecycle details and backup caveats.\n\n"
             "**13. Limitation of Liability:** To the extent permitted by applicable law, the operator is not liable for indirect, incidental, or consequential damages arising from use of the service or reliance on AI-generated outputs.\n\n"
-            f"**14. Applicable Law and Dispute Handling:** Governed by the laws of `{jurisdiction}`, subject to mandatory local consumer protections. Disputes should first be raised via {contact_line}.\n\n"
+            f"**14. Applicable Law and Dispute Handling:** Governed by the laws of `{jurisdiction}`, subject to mandatory local consumer protections. Disputes should first be raised via the {contact_line}.\n\n"
             f"**15. Contact Information:** `{op_name}` — {contact_line}."
         )
 
@@ -393,7 +391,7 @@ def render_data_deletion_page(
             "8. **Pending processing jobs** — In hosted Supabase mode, cascading foreign keys clear `document_processing_jobs`.\n"
             "9. **Minimal audit log** — A non-PII entry (hashed actor ID, timestamp, status) is written to `account_deletion_audit`.\n"
             "10. **Honest backup note** — Active server records are removed immediately; immutable backups (if enabled by your hosting provider) expire only when that provider's backup retention window elapses.\n\n"
-            f"If a deletion error ever occurs, retry or reach out via {f'`{get_support_email()}`' if get_support_email() else 'the **Contact & Support** page'}."
+            "If a deletion error ever occurs, retry or reach out via the Contact & Support page."
         )
         c1, c2 = st.columns(2)
         with c1:
@@ -440,19 +438,10 @@ def render_contact_support(
     sign_out: Callable[[], None],
 ) -> None:
     render_hero("mail", "Contact & Support", "Have a question or need help? Send us a message and receive a ticket reference.")
-    recipient = get_support_email()
-    if recipient:
-        st.markdown(
-            f'<div class="glass-card" style="padding:0.9rem 1.15rem;">'
-            f'<div style="font-size:0.86rem;color:var(--text-secondary);">Your support message will be sent to: '
-            f'<strong class="mono" style="color:var(--text-primary);">{_esc(recipient)}</strong></div>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-    else:
+    smtp_status = check_smtp_status()
+    if not (smtp_status.get("support_email_configured") and smtp_status.get("smtp_configured")):
         st.warning(
-            "A receiving support email address is not configured yet. "
-            "Submitted messages will be saved as support tickets in NexaDocs, but no email will be sent until `SUPPORT_EMAIL` is configured."
+            "Support email delivery is currently unavailable. Your request can still be submitted and saved."
         )
 
     # One-time confirmation banner (cleared on next navigation or refresh)
@@ -498,11 +487,20 @@ def render_contact_support(
             # Clear the form fields and show a one-time confirmation without displaying ticket history
             st.session_state["sup_form_nonce"] = nonce + 1
             if email_ok and email_status == "sent":
-                st.session_state["sup_submit_flash"] = ("success", f"Your support request has been submitted. {email_msg}")
+                st.session_state["sup_submit_flash"] = (
+                    "success",
+                    f"Your support request has been submitted successfully. Thank you for contacting NexaDocs. Reference: `{ticket_ref}`",
+                )
             elif email_status in ("smtp_not_configured", "not_configured"):
-                st.session_state["sup_submit_flash"] = ("warning", f"Your support request has been submitted. {email_msg}")
+                st.session_state["sup_submit_flash"] = (
+                    "warning",
+                    f"Support email delivery is currently unavailable. Your request has been submitted and saved. Reference: `{ticket_ref}`",
+                )
             else:
-                st.session_state["sup_submit_flash"] = ("error", email_msg)
+                st.session_state["sup_submit_flash"] = (
+                    "error",
+                    f"{email_msg} Reference: `{ticket_ref}`",
+                )
             st.rerun()
         else:
             loader.empty()
@@ -580,8 +578,6 @@ def render_footer(
     sign_out: Callable[[], None],
 ) -> None:
     st.markdown('<div class="nexa-footer-wrap"></div>', unsafe_allow_html=True)
-    sup_email = get_support_email()
-    sup_part = f" · Support: {_esc(sup_email)}" if sup_email else ""
 
     if authenticated:
         # Compact authenticated footer: Privacy Policy, Terms of Service, FAQ only
@@ -602,7 +598,7 @@ def render_footer(
                     kwargs={"do_rerun": False},
                 )
         st.markdown(
-            f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.{sup_part}</div>'
+            '<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.</div>'
             f'{_LINKEDIN_ATTRIBUTION_HTML}',
             unsafe_allow_html=True,
         )
@@ -632,7 +628,7 @@ def render_footer(
                 )
 
     st.markdown(
-        f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.{sup_part}</div>'
+        '<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.</div>'
         f'{_LINKEDIN_ATTRIBUTION_HTML}',
         unsafe_allow_html=True,
     )

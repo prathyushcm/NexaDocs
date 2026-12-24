@@ -346,7 +346,13 @@ def test_ui_footer_and_contact_cleaned_and_no_global_private_cache() -> None:
     assert "Configurable Support Email" not in pages_info_src
     assert "Anti-Spam Protection" not in pages_info_src
     assert "[support@example.com]" not in pages_info_src
-    assert "Your support message will be sent to:" in pages_info_src
+    assert "get_support_email" not in pages_info_src
+    assert "Your support message will be sent to:" not in pages_info_src
+    assert "sup_email =" not in pages_info_src
+    assert "sup_part" not in pages_info_src
+    assert "SUPPORT_EMAIL" not in pages_info_src
+    assert "Support email delivery is currently unavailable. Your request can still be submitted and saved." in pages_info_src
+    assert "Your support request has been submitted successfully. Thank you for contacting NexaDocs." in pages_info_src
     assert "send_support_email(" in pages_info_src
 
     # Features & How It Works preserved in footer
@@ -359,3 +365,198 @@ def test_ui_footer_and_contact_cleaned_and_no_global_private_cache() -> None:
     assert "position: sticky !important;" in app_src
     assert "auth_verified_at" in app_src
     assert "@st.cache_data(show_spinner=False)\ndef build_luxury_css" in app_src
+
+
+def test_support_email_never_rendered_in_pages_info_but_still_delivered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import contextlib
+    from src.ui import pages_info
+
+    secret_recipient = "private-support-inbox@example.org"
+    rendered: list[str] = []
+
+    class _DummyCtx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    class _FakeSt:
+        def __init__(self) -> None:
+            self.session_state: dict[str, object] = {}
+            self._submit = False
+
+        def markdown(self, body, **_kw):
+            rendered.append(str(body))
+
+        def warning(self, body, **_kw):
+            rendered.append(f"WARNING:{body}")
+
+        def success(self, body, **_kw):
+            rendered.append(f"SUCCESS:{body}")
+
+        def error(self, body, **_kw):
+            rendered.append(f"ERROR:{body}")
+
+        def info(self, body, **_kw):
+            rendered.append(f"INFO:{body}")
+
+        def caption(self, body, **_kw):
+            rendered.append(f"CAPTION:{body}")
+
+        def container(self, **_kw):
+            return _DummyCtx()
+
+        def form(self, *_a, **_kw):
+            return _DummyCtx()
+
+        def empty(self):
+            e = SimpleNamespace(container=lambda: _DummyCtx(), empty=lambda: None)
+            return e
+
+        def expander(self, label, **_kw):
+            rendered.append(str(label))
+            return _DummyCtx()
+
+        def columns(self, spec, **_kw):
+            n = spec if isinstance(spec, int) else len(spec)
+            return [_DummyCtx() for _ in range(n)]
+
+        def button(self, label, **_kw):
+            rendered.append(str(label))
+            return False
+
+        def text_input(self, _label, value="", **_kw):
+            return value
+
+        def text_area(self, _label, value="", **_kw):
+            return value
+
+        def form_submit_button(self, _label, **_kw):
+            return self._submit
+
+        def rerun(self):
+            raise _RerunSignal()
+
+    class _RerunSignal(Exception):
+        pass
+
+    fake_st = _FakeSt()
+    monkeypatch.setattr(pages_info, "st", fake_st)
+
+    # Configure real recipient & SMTP internally via email_service
+    monkeypatch.setattr(email_service, "get_support_email", lambda: secret_recipient)
+    monkeypatch.setattr(
+        email_service,
+        "get_smtp_config",
+        lambda: {
+            "host": "smtp.test.local",
+            "port": 587,
+            "username": "bot@example.org",
+            "password": "p",
+            "from_email": "bot@example.org",
+            "use_tls": True,
+        },
+    )
+    delivered_msgs = []
+
+    class _FakeSMTP:
+        def __init__(self, *_a, **_kw) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, *_a):
+            pass
+
+        def send_message(self, msg):
+            delivered_msgs.append(msg)
+            return {}
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _FakeSMTP)
+
+    fake_auth = SimpleNamespace(
+        get_policy_acceptances=lambda _uid: [],
+        create_support_ticket=lambda *_a, **_kw: (True, "Saved", "NX-20261224-ABC123"),
+    )
+    noop = lambda *_a, **_kw: None
+
+    # 1. Render Privacy Policy, Terms, Data Deletion, Contact & Support, and both footers
+    pages_info.render_privacy_policy(fake_auth, None, noop)
+    pages_info.render_terms_of_service(noop)
+    pages_info.render_data_deletion_page(False, noop, noop, noop)
+    pages_info.render_contact_support(fake_auth, None, noop, noop, False, noop, noop)
+    pages_info.render_footer(authenticated=False, start_tour=noop, sign_out=noop)
+    pages_info.render_footer(authenticated=True, start_tour=noop, sign_out=noop)
+
+    combined = "\n".join(rendered)
+    assert secret_recipient not in combined
+    assert "Your support message will be sent to:" not in combined
+    assert "Contact & Support page" in combined
+
+    # 2. Submit when delivery succeeds -> email still goes to secret_recipient, UI hides it & shows ticket ref
+    rendered.clear()
+    fake_st._submit = True
+    with contextlib.suppress(_RerunSignal):
+        pages_info.render_contact_support(fake_auth, None, noop, noop, False, noop, noop)
+    assert len(delivered_msgs) == 1
+    assert delivered_msgs[0]["To"] == secret_recipient
+    flash_level, flash_text = fake_st.session_state["sup_submit_flash"]
+    assert flash_level == "success"
+    assert "Your support request has been submitted successfully. Thank you for contacting NexaDocs." in flash_text
+    assert "NX-20261224-ABC123" in flash_text
+    assert secret_recipient not in flash_text
+
+    # 3. Submit when unconfigured -> neutral message (no email/config details) & keeps ticket ref
+    rendered.clear()
+    monkeypatch.setattr(email_service, "get_smtp_config", lambda: None)
+    with contextlib.suppress(_RerunSignal):
+        pages_info.render_contact_support(fake_auth, None, noop, noop, False, noop, noop)
+    flash_level_u, flash_text_u = fake_st.session_state["sup_submit_flash"]
+    assert flash_level_u == "warning"
+    assert "Support email delivery is currently unavailable." in flash_text_u
+    assert "NX-20261224-ABC123" in flash_text_u
+    assert secret_recipient not in flash_text_u
+    assert "SUPPORT_EMAIL" not in flash_text_u
+
+    # 4. Page load warning when unavailable is neutral
+    rendered.clear()
+    fake_st._submit = False
+    pages_info.render_contact_support(fake_auth, None, noop, noop, False, noop, noop)
+    assert any(
+        "WARNING:Support email delivery is currently unavailable. Your request can still be submitted and saved." == item
+        for item in rendered
+    )
+    assert secret_recipient not in "\n".join(rendered)
+    assert "SUPPORT_EMAIL" not in "\n".join(rendered)
+
+    # 5. Submit when SMTP fails -> accurate failure message & keeps ticket ref, hides email
+    def _boom(*_a, **_kw):
+        raise smtplib.SMTPException("relay denied")
+
+    monkeypatch.setattr(
+        email_service,
+        "get_smtp_config",
+        lambda: {"host": "smtp.test.local", "port": 587, "username": "u", "password": "p", "from_email": "bot@example.org", "use_tls": True},
+    )
+    monkeypatch.setattr(email_service.smtplib, "SMTP", _boom)
+    fake_st._submit = True
+    with contextlib.suppress(_RerunSignal):
+        pages_info.render_contact_support(fake_auth, None, noop, noop, False, noop, noop)
+    flash_level_f, flash_text_f = fake_st.session_state["sup_submit_flash"]
+    assert flash_level_f == "error"
+    assert EXPECTED_FAILURE_MSG in flash_text_f
+    assert "NX-20261224-ABC123" in flash_text_f
+    assert secret_recipient not in flash_text_f
