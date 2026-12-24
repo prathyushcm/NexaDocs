@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timezone
@@ -73,6 +74,78 @@ def _is_missing_relation_or_column(exc: Exception) -> bool:
             "42703",
         )
     )
+
+
+_LOG_EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
+_LOG_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*")
+_LOG_BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-+/=]+")
+_LOG_SECRET_KEY_RE = re.compile(r"\b(?:sb_secret_[A-Za-z0-9_\-]+|AIza[0-9A-Za-z\-_]{20,})\b")
+_LOG_KV_SECRET_RE = re.compile(
+    r"(?i)\b(password|passwd|access_token|refresh_token|token|secret|api[_-]?key|smtp_password|authorization)\s*([:=])\s*[^\s,;\"']+"
+)
+
+
+def _sanitize_log_text(value: Any, max_len: int = 240) -> str:
+    """Strip control chars and redact potential secrets, tokens, keys, or emails for logs."""
+    if value is None:
+        return ""
+    text = re.sub(r"[\r\n\t\x00]+", " ", str(value)).strip()
+    if not text:
+        return ""
+    text = _LOG_BEARER_RE.sub("Bearer [REDACTED]", text)
+    text = _LOG_JWT_RE.sub("[REDACTED_JWT]", text)
+    text = _LOG_SECRET_KEY_RE.sub("[REDACTED_KEY]", text)
+    text = _LOG_KV_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[REDACTED]", text)
+    text = _LOG_EMAIL_RE.sub("[REDACTED_EMAIL]", text)
+    return text[:max_len]
+
+
+def _extract_pg_error_info(exc: Exception) -> dict[str, str]:
+    """Safely extract PostgREST / PostgreSQL error fields from an exception."""
+    payload = exc.args[0] if (getattr(exc, "args", None) and isinstance(exc.args[0], dict)) else {}
+    code = getattr(exc, "code", None)
+    if code is None:
+        code = payload.get("code")
+    message = getattr(exc, "message", None)
+    if message is None:
+        message = payload.get("message")
+    if not message:
+        message = str(exc or "")
+    details = getattr(exc, "details", None)
+    if details is None:
+        details = payload.get("details")
+    hint = getattr(exc, "hint", None)
+    if hint is None:
+        hint = payload.get("hint")
+
+    return {
+        "code": _sanitize_log_text(code, 32),
+        "message": _sanitize_log_text(message, 240),
+        "details": _sanitize_log_text(details, 240),
+        "hint": _sanitize_log_text(hint, 240),
+    }
+
+
+def _classify_support_ticket_error(exc: Exception, info: dict[str, str]) -> str:
+    """Map PostgreSQL / PostgREST support_tickets errors cleanly without auth mislabeling."""
+    code = (info.get("code") or "").upper()
+    raw_low = f"{info.get('code', '')} {info.get('message', '')} {str(exc or '')}".lower()
+
+    if code == "42501" or "row-level security" in raw_low or "permission denied" in raw_low:
+        return "Could not save your support ticket due to database permission rules. Please sign out, sign in again, or contact support directly."
+    if code == "23503" or "foreign key constraint" in raw_low:
+        return "Could not link your support ticket to your user profile. Please try again later or contact support directly."
+    if code == "23514" or "check constraint" in raw_low:
+        return "One or more support ticket fields did not meet the database validation rules. Please check your email, subject, and message."
+    if code == "23502" or "not-null constraint" in raw_low or "null value in column" in raw_low:
+        return "A required support ticket field was missing. Please review your input and try again."
+    if code == "23505" or "duplicate key value" in raw_low:
+        return "A duplicate support ticket reference occurred. Please submit your request again."
+    if code == "PGRST301" or any(k in raw_low for k in ("jwt expired", "token is expired", "invalid jwt", "refresh token not found")):
+        return "Your session has expired. Please sign in again."
+    if any(k in raw_low for k in ("connect", "timeout", "timed out", "name or service not known", "nodename", "network", "unreachable", "ssl")):
+        return "Could not reach Supabase right now. Check your internet connection and Supabase project URL."
+    return "Could not save your support ticket right now. Please try again later."
 
 
 def _extract_attr(obj: Any, name: str, default: Any = None) -> Any:
@@ -666,11 +739,24 @@ class SupabaseAuthService:
         if len(clean_msg) < 10 or len(clean_msg) > 4000:
             return False, "Message must be between 10 and 4,000 characters.", None
 
-        safe_uid = user_id if (user_id and is_valid_user_id(user_id)) else None
+        if user_id is not None and not is_valid_user_id(user_id):
+            logger.warning("Support ticket insert blocked: invalid user identifier format.")
+            return False, "Unauthorized support request. Please sign in again.", None
+
+        safe_uid = user_id if user_id else None
+        tok = self._tok(access_token)
+        if safe_uid:
+            if not tok:
+                logger.warning("Support ticket insert blocked: authenticated user_id provided without access token.")
+                return False, "Your session has expired. Please sign in again.", None
+            client = self._user_client(tok)
+        else:
+            client = self._anon_client()
+
         ticket_ref = f"NX-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{secrets.token_hex(3).upper()}"
         try:
-            tok = self._tok(access_token)
-            client = self._user_client(tok) if (safe_uid and tok) else self._anon_client()
+            # Use returning="minimal" because ticket_ref is generated client-side;
+            # avoids unnecessary RETURNING * SELECT RLS check on insert (required for anon inserts).
             client.table("support_tickets").insert(
                 {
                     "ticket_ref": ticket_ref,
@@ -679,14 +765,23 @@ class SupabaseAuthService:
                     "subject": clean_subj,
                     "message": clean_msg,
                     "status": "open",
-                }
+                },
+                returning="minimal",
             ).execute()
             return True, f"Support request saved. Reference: {ticket_ref}", ticket_ref
         except Exception as exc:
+            info = _extract_pg_error_info(exc)
+            logger.warning(
+                "Support ticket insert failed: exc=%s code=%s message=%s details=%s hint=%s",
+                type(exc).__name__,
+                info["code"] or "none",
+                info["message"] or "none",
+                info["details"] or "none",
+                info["hint"] or "none",
+            )
             if _is_missing_relation_or_column(exc):
                 return False, "The `support_tickets` table has not been created in Supabase yet. Contact support directly via email.", None
-            logger.warning("Support ticket insert failed: %s", type(exc).__name__)
-            return False, _classify_auth_error(exc), None
+            return False, _classify_support_ticket_error(exc, info), None
 
     def list_user_support_tickets(self, user_id: str, access_token: str | None = None) -> list[dict[str, Any]]:
         if not is_valid_user_id(user_id):

@@ -39,7 +39,7 @@ class _FakeQuery:
         self._op = "select"
         return self
 
-    def insert(self, payload: dict[str, Any]) -> "_FakeQuery":
+    def insert(self, payload: dict[str, Any], **_kwargs: Any) -> "_FakeQuery":
         self._op = "insert"
         self._payload = payload
         return self
@@ -433,3 +433,126 @@ def test_chat_support_and_eval_history_user_id_isolation() -> None:
     assert t_ok and ref and ref.startswith("NX-")
     assert len(svc.list_user_support_tickets(u1.user_id, access_token=b1["access_token"])) == 1
     assert svc.list_user_support_tickets(u2.user_id, access_token=b2["access_token"]) == []
+
+
+def test_support_ticket_client_selection_and_returning_minimal() -> None:
+    calls: list[tuple[str | None, str, dict[str, Any], dict[str, Any]]] = []
+
+    class _RecordingQuery:
+        def insert(self, payload: dict[str, Any], **kwargs: Any) -> "_RecordingQuery":
+            calls[-1][2].update(payload)
+            calls[-1][3].update(kwargs)
+            return self
+
+        def execute(self) -> SimpleNamespace:
+            return SimpleNamespace(data=[])
+
+    class _RecordingClient:
+        def __init__(self, tok: str | None) -> None:
+            self._tok = tok
+
+        def table(self, name: str) -> _RecordingQuery:
+            calls.append((self._tok, name, {}, {}))
+            return _RecordingQuery()
+
+    svc = SupabaseAuthService(client_factory=_RecordingClient, token_provider=lambda: None)
+
+    # 1. Authenticated user_id WITHOUT access token -> MUST block, NEVER use anon client!
+    ok_no_tok, msg_no_tok, ref_no_tok = svc.create_support_ticket(
+        "user@example.com", "Help needed", "Cannot upload document safely.", user_id=UUID_A
+    )
+    assert not ok_no_tok and ref_no_tok is None
+    assert "session has expired" in msg_no_tok.lower()
+    assert calls == []
+
+    # 2. Invalid non-empty user_id -> MUST block, NEVER fall back to anon client!
+    ok_bad_uid, msg_bad_uid, ref_bad_uid = svc.create_support_ticket(
+        "user@example.com", "Help needed", "Cannot upload document safely.", user_id="not-a-uuid"
+    )
+    assert not ok_bad_uid and ref_bad_uid is None
+    assert "unauthorized" in msg_bad_uid.lower()
+    assert calls == []
+
+    # 3. Authenticated user WITH valid token -> uses authenticated client & returning="minimal"
+    ok_auth, _, ref_auth = svc.create_support_ticket(
+        "user@example.com", "Help needed", "Cannot upload document safely.",
+        user_id=UUID_A, access_token="user-jwt-token",
+    )
+    assert ok_auth and ref_auth and ref_auth.startswith("NX-")
+    assert len(calls) == 1
+    assert calls[0][0] == "user-jwt-token"
+    assert calls[0][1] == "support_tickets"
+    assert calls[0][2]["user_id"] == UUID_A
+    assert calls[0][3].get("returning") == "minimal"
+
+    # 4. Anonymous pre-login submission (user_id=None) -> uses anon client, user_id=None, returning="minimal"
+    calls.clear()
+    ok_anon, _, ref_anon = svc.create_support_ticket(
+        "visitor@example.com", "Pre-login question", "Asking before creating an account.", user_id=None
+    )
+    assert ok_anon and ref_anon and ref_anon.startswith("NX-")
+    assert len(calls) == 1
+    assert calls[0][0] is None
+    assert calls[0][2]["user_id"] is None
+    assert calls[0][3].get("returning") == "minimal"
+
+
+@pytest.mark.parametrize(
+    ("code", "message", "details", "hint", "expected_substr"),
+    [
+        ("42501", 'new row violates row-level security policy for table "support_tickets"', "Failing row contains (email=secret@example.com)", "Check RLS policy", "permission rules"),
+        ("23503", 'insert or update on table "support_tickets" violates foreign key constraint', "Key (user_id) is not present in table profiles", None, "user profile"),
+        ("23514", 'new row for relation "support_tickets" violates check constraint', "Failing check constraint on subject", None, "validation rules"),
+        ("23502", 'null value in column "subject" violates not-null constraint', None, None, "required support ticket field"),
+        ("23505", 'duplicate key value violates unique constraint "support_tickets_ticket_ref_key"', "Key (ticket_ref) already exists", None, "duplicate support ticket"),
+        ("PGRST301", "JWT expired", None, None, "session has expired"),
+        ("PGRST205", "Could not find the table 'public.support_tickets' in the schema cache", None, None, "has not been created"),
+        ("XX000", "internal database failure", "password=my-db-pass Bearer " + ".".join(["eyJ" + "a" * 12, "b" * 12, "sig"]), None, "could not save your support ticket right now"),
+    ],
+)
+def test_support_ticket_pg_error_classification_and_safe_logging(
+    caplog: pytest.LogCaptureFixture,
+    code: str,
+    message: str,
+    details: str | None,
+    hint: str | None,
+    expected_substr: str,
+) -> None:
+    import logging
+    from postgrest.exceptions import APIError
+
+    class _FailingQuery:
+        def insert(self, *_args: Any, **_kwargs: Any) -> "_FailingQuery":
+            return self
+
+        def execute(self) -> Any:
+            raise APIError({"code": code, "message": message, "details": details, "hint": hint})
+
+    class _FailingClient:
+        def table(self, _name: str) -> _FailingQuery:
+            return _FailingQuery()
+
+    svc = SupabaseAuthService(client_factory=lambda _tok: _FailingClient())
+    with caplog.at_level(logging.WARNING, logger="nexadocs.supabase_auth"):
+        ok, err_msg, ref = svc.create_support_ticket(
+            "alice@example.com",
+            "Support subject",
+            "This is a detailed support message body.",
+            user_id=UUID_A,
+            access_token="tok-abc",
+        )
+
+    assert not ok and ref is None
+    assert expected_substr in err_msg.lower()
+    assert "authentication request failed" not in err_msg.lower()
+    assert f"code={code}" in caplog.text
+    assert "APIError" in caplog.text
+    # Ensure secrets, emails, tokens, and user message bodies are NEVER logged
+    assert "alice@example.com" not in caplog.text
+    assert "secret@example.com" not in caplog.text
+    assert "my-db-pass" not in caplog.text
+    assert "eyJ" + "a" * 12 not in caplog.text
+    assert "tok-abc" not in caplog.text
+    assert "This is a detailed support message body." not in caplog.text
+    if hint:
+        assert f"hint={hint}" in caplog.text
