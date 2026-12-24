@@ -51,3 +51,6 @@ scratch/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Private NexaDocs backup files
+NexaDocs_Backup/
