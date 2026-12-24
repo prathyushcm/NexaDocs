@@ -12,6 +12,7 @@ Security design:
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import time
@@ -26,10 +27,9 @@ from src.auth.auth_service import (
     validate_password_strength,
 )
 from src.utils.email_service import get_app_base_url
-from src.utils.logger import get_logger
 from supabase_client import create_supabase_client
 
-logger = get_logger("nexadocs.supabase_auth")
+logger = logging.getLogger("nexadocs.supabase_auth")
 
 
 def _utc_now_iso() -> str:

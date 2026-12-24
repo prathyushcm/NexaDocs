@@ -12,14 +12,13 @@ Design guarantees:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import smtplib
 from email.message import EmailMessage
 
-from src.utils.logger import get_logger
-
-logger = get_logger("nexadocs.email")
+logger = logging.getLogger("nexadocs.email")
 
 PRODUCTION_APP_URL: str = "https://rag-nexadocs.streamlit.app"
 _EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
