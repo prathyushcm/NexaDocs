@@ -519,10 +519,20 @@ def render_about_page(render_hero: Callable[..., None]) -> None:
     st.markdown(
         '<div class="glass-card">'
         '<p style="color:var(--text-primary);line-height:1.65;margin-top:0;">'
-        'NexaDocs is a Retrieval-Augmented Generation (RAG) document workspace designed to help individuals and teams upload PDF and TXT documents, '
-        'index them into private per-user vector stores using sentence-transformers and FAISS, and ask grounded natural-language questions powered by Ollama.</p>'
-        '<p style="color:var(--text-secondary);line-height:1.65;margin-bottom:0;">'
-        'Every answer links directly back to retrieved source documents, page numbers, chunk identifiers, and similarity scores—paired with transparent evaluation metrics, honest privacy disclosures, and ready-to-deploy Supabase PostgreSQL + pgvector + RLS migrations for hosted multi-user operation.</p>'
+        'NexaDocs is a document-based AI question-answering application built with <strong>Retrieval-Augmented Generation (RAG)</strong> '
+        'using <strong>Python</strong> and <strong>Streamlit</strong>. Users can upload and process PDF and TXT documents, '
+        'search relevant passages with semantic similarity, and ask natural-language questions answered with source citations.</p>'
+        '<p style="color:var(--text-secondary);line-height:1.65;">'
+        'Cloud deployments use <strong>Supabase Authentication</strong> and <strong>PostgreSQL</strong> with <strong>pgvector</strong> '
+        'for vector similarity search, paired with the <strong>Google Gemini API</strong> for AI-generated responses. '
+        'Private storage and Row Level Security enforce user-specific document access and strict data isolation, '
+        'while local SQLite, FAISS, and Ollama fallbacks remain available for offline development.</p>'
+        '<div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:1.15rem;">'
+        '<a class="nexa-anchor-btn" href="https://rag-nexadocs.streamlit.app/" target="_blank" rel="noopener noreferrer" '
+        'style="background:#C6A15B;border-color:#A98543;color:#101010 !important;font-weight:700;">Live Demo ↗</a>'
+        '<a class="nexa-anchor-btn" href="https://github.com/prathyushcm/NexaDocs" target="_blank" rel="noopener noreferrer">'
+        'GitHub Source Code ↗</a>'
+        '</div>'
         '</div>',
         unsafe_allow_html=True,
     )

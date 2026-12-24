@@ -1903,6 +1903,15 @@ def render_public_landing() -> None:
                 st.rerun()
         with b2:
             st.markdown('<a class="nexa-anchor-btn" href="#features" style="width:100%;">Explore Features</a>', unsafe_allow_html=True)
+        st.markdown(
+            '<div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-top:0.75rem;">'
+            '<a class="nexa-anchor-btn" href="https://rag-nexadocs.streamlit.app/" target="_blank" rel="noopener noreferrer" '
+            'style="border-color:var(--gold);color:var(--gold) !important;">Live Demo ↗</a>'
+            '<a class="nexa-anchor-btn" href="https://github.com/prathyushcm/NexaDocs" target="_blank" rel="noopener noreferrer">'
+            'GitHub Source Code ↗</a>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
     with hc2:
         _render_3d_knowledge_visual("hero")
 

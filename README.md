@@ -2,6 +2,8 @@
 
 > **Your documents. Your knowledge. Intelligently connected.**
 
+**[Live Demo](https://rag-nexadocs.streamlit.app/)** · **[GitHub Source Code](https://github.com/prathyushcm/NexaDocs)**
+
 A multi-user **Document Question Answering (RAG) Workspace** built with **Python**, **Streamlit**, **Supabase (Auth, private Storage & PostgreSQL `pgvector`)**, **sentence-transformers (`all-MiniLM-L6-v2`)**, **Google Gemini API (Free Tier)**, and full local fallback (**SQLite**, **FAISS**, **Ollama**).
 
 ---
