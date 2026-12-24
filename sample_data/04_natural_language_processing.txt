@@ -1,0 +1,26 @@
+Natural Language Processing
+
+Natural Language Processing (NLP) is the branch of artificial intelligence focused on enabling computers to read, understand, interpret, and generate human language in a meaningful and useful way.
+
+Text Preprocessing Pipeline
+Before text can be fed into machine learning models, it typically undergoes preprocessing:
+- Tokenization: Tokenization is the process of splitting raw text into smaller units such as words, subwords, or characters called tokens for model processing. Modern transformers often use subword tokenizers like Byte-Pair Encoding (BPE) or WordPiece to handle rare words efficiently.
+- Lowercasing and Cleaning: Removing unnecessary whitespace, control characters, or formatting artifacts.
+- Stopword Removal: Optionally filtering very frequent words such as "the", "is", and "and" in classical pipelines (though neural transformers generally keep stopwords because they carry grammatical meaning).
+- Stemming and Lemmatization: Reducing inflected words to their base or dictionary form (for example, "running" to "run").
+
+Text Representations: Bag-of-Words vs. Word Embeddings
+Early NLP methods used Bag-of-Words (BoW) or TF-IDF vectors, which count word frequencies in documents. These representations are high-dimensional, sparse, and ignore word order and semantic similarity. For example, "car" and "automobile" appear completely unrelated in pure BoW space.
+
+Word embeddings represent words, sentences, or entire passages as dense vectors in a continuous lower-dimensional space where semantically similar words or phrases lie close together. Because dense embeddings capture meaning and context, two sentences expressing the same idea with different wording still achieve high cosine similarity. Sentence-transformer models such as all-MiniLM-L6-v2 produce 384-dimensional normalized sentence embeddings optimized for semantic search.
+
+Attention Mechanism
+The attention mechanism allows a model to dynamically weigh the importance of different words in an input when processing or generating another word. Self-attention computes query, key, and value projections for each token to capture both local and long-range dependencies across a document.
+
+Common NLP Tasks
+- Text Classification and Sentiment Analysis
+- Named Entity Recognition (NER)
+- Question Answering (QA)
+- Summarization
+- Machine Translation
+- Semantic Search and Information Retrieval

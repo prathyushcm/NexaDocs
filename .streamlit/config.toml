@@ -1,0 +1,11 @@
+[theme]
+primaryColor = "#C6A15B"
+
+[server]
+headless = true
+maxUploadSize = 50
+enableXsrfProtection = true
+enableCORS = true
+
+[browser]
+gatherUsageStats = false

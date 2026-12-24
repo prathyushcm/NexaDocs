@@ -1,0 +1,28 @@
+Retrieval-Augmented Generation (RAG)
+
+Retrieval-Augmented Generation (RAG) is an architectural pattern that enhances Large Language Models (LLMs) by retrieving relevant passages from an external knowledge base before generating an answer. Instead of relying solely on static knowledge learned during pre-training, RAG dynamically supplies up-to-date, verifiable document context in the prompt.
+
+Two Main Phases of a RAG System
+A complete RAG system operates in two main phases:
+1. Offline Indexing Phase: Documents are uploaded, parsed to extract raw text, cleaned, split into smaller overlapping chunks, converted into dense vector embeddings using an embedding model, and stored in a local vector database alongside rich metadata (document name, page number, chunk ID, and source location).
+2. Online Query and Generation Phase: When a user asks a question, the query is embedded using the exact same embedding model. A similarity search retrieves the top-K most relevant chunks from the vector database. Those chunks are combined with strict system instructions and the user's question and passed to the LLM to generate a grounded answer with source citations.
+
+Chunking Strategy and Overlap
+LLMs have finite context windows, and embedding entire multi-page PDFs into a single vector loses fine-grained detail. Recursive character text splitting breaks documents into manageable chunks (commonly 500 to 800 characters).
+
+Chunk overlap (commonly 100 to 150 characters) preserves context across chunk boundaries so sentences, definitions, or ideas split between adjacent chunks are not lost during retrieval. Retaining metadata such as document name and page number on every chunk ensures accurate source attribution.
+
+Vector Search with FAISS
+FAISS (Facebook AI Similarity Search) is a lightweight, open-source library for fast similarity search over dense vectors. When embeddings from models like all-MiniLM-L6-v2 are L2-normalized before indexing, using FAISS IndexFlatIP (inner product) computes exact cosine similarity scores efficiently on local hardware with zero external servers.
+
+Benefits of RAG
+- Grounded Accuracy: Answers are constrained to retrieved evidence, significantly reducing hallucinations.
+- Source Attribution: Every answer can display exact source filenames, page numbers, and supporting excerpts.
+- Dynamic Updates: Adding or removing documents updates the vector index immediately without retraining the LLM.
+- Privacy and Cost Control: Combining local embeddings (sentence-transformers), local FAISS storage, and a local LLM (Ollama) enables completely offline, zero-cost operation.
+
+Evaluating a RAG System
+Transparent RAG evaluation checks three dimensions:
+1. Retrieval Quality: Does the vector search retrieve the expected source document in the top-K results?
+2. Answer Quality: Does the generated answer cover the expected key concepts accurately?
+3. Grounding / Faithfulness: Is the answer supported by the retrieved context, and does the system abstain when asked an out-of-scope question not covered by the documents?

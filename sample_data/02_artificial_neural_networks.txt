@@ -1,0 +1,30 @@
+Artificial Neural Networks
+
+Artificial neural networks (ANNs) are computational models inspired loosely by the interconnected structure of neurons in the human brain. They serve as the foundation for modern deep learning systems used in vision, speech, and natural language understanding.
+
+Structure of a Neural Network
+A standard feedforward neural network (also called a Multilayer Perceptron or MLP) consists of three types of layers:
+- Input Layer: Receives the raw numerical features of each data sample.
+- Hidden Layers: One or more intermediate layers that transform representations and extract increasingly abstract features.
+- Output Layer: Produces the final prediction, such as class probabilities in classification or a continuous number in regression.
+
+Each neuron computes a weighted sum of its inputs, adds a bias term, and passes the result through an activation function. Mathematically, the output of a neuron is activation(w * x + b), where w represents learnable weights, x represents inputs, and b is the bias.
+
+Activation Functions
+An activation function introduces non-linearity into a neuron's output so the network can learn complex patterns beyond simple linear relationships. Without non-linear activation functions, stacking multiple layers would mathematically collapse into a single linear transformation.
+
+Common activation functions include:
+- ReLU (Rectified Linear Unit): Outputs zero for negative inputs and the input itself for positive values. ReLU is fast and widely used in hidden layers.
+- Sigmoid: Squashes values into the range (0, 1), commonly used in binary classification output layers.
+- Tanh: Squashes values into (-1, 1) and is zero-centered.
+- Softmax: Converts a vector of raw scores (logits) into a probability distribution summing to 1, commonly used for multi-class classification outputs.
+
+Loss Functions and Training
+A loss function quantifies how far the network's predictions are from the true target values. Examples include cross-entropy loss for classification and mean squared error for regression.
+
+Training proceeds iteratively in epochs using forward propagation, loss calculation, backpropagation, and weight updates:
+1. Forward Propagation: Input data flows through the layers to produce a prediction.
+2. Backpropagation: Backpropagation computes the gradients of the loss function with respect to each weight and bias in the network by applying the chain rule of calculus from the output layer backward to the input layer.
+3. Gradient Descent Optimization: An optimizer such as Stochastic Gradient Descent (SGD) or Adam uses those gradients to update weights in the direction that minimizes the loss. The learning rate controls the step size of each update.
+
+Choosing an appropriate learning rate is critical: too large a learning rate causes unstable divergence, while too small a learning rate makes training painfully slow.

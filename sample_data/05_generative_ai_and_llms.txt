@@ -1,0 +1,18 @@
+Generative AI and Large Language Models
+
+Generative AI refers to artificial intelligence models capable of creating new content—such as text, code, images, audio, or summaries—based on patterns learned from large-scale training data. In text generation, Large Language Models (LLMs) based on the Transformer decoder architecture predict the next token conditioned on previous context.
+
+Key Concepts in LLMs
+- Context Window: The maximum number of tokens (input prompt plus generated output) a model can process at one time.
+- Temperature: A sampling parameter controlling output randomness. Lower temperature values (for example, 0.0 to 0.2) produce deterministic, focused answers suited for factual Q&A, while higher temperatures encourage creative variation.
+- Prompt Engineering: The practice of designing clear instructions, constraints, roles, and structured context to guide an LLM toward reliable outputs.
+
+Hallucinations in Generative AI
+A hallucination occurs when a generative AI model produces fluent and confident content that is factually incorrect, fabricated, or unsupported by real sources. Hallucinations are especially risky in academic, medical, legal, and enterprise document Q&A applications where accuracy and verifiability are essential.
+
+Hallucinations happen because standard LLMs rely on parametric memory compressed during pre-training and optimize for plausible token sequences rather than verified truth. Mitigating hallucinations requires grounding responses in external verified text (such as Retrieval-Augmented Generation), instructing the model to cite sources, and explicitly telling it to abstain when evidence is missing.
+
+Local Open-Weight LLMs and Ollama
+Running LLMs locally keeps private documents on the user's machine, eliminates paid API costs, and avoids sending sensitive data to cloud providers. Ollama is an open-source runtime that simplifies downloading, managing, and serving local quantized models via a REST API on localhost:11434.
+
+Hardware-friendly models include Llama 3.2 (3B), which requires relatively modest RAM (around 3–4 GB during inference) and works well on consumer laptops with 16 GB RAM and CPUs, and Mistral 7B, which offers higher capacity on machines with more RAM or dedicated GPUs.

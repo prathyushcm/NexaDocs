@@ -1,0 +1,22 @@
+Deep Learning Fundamentals
+
+Deep learning is a specialized branch of machine learning that uses neural networks with many hidden layers to automatically learn hierarchical representations directly from raw data such as images, audio waveforms, and text.
+
+Convolutional Neural Networks (CNNs)
+Convolutional Neural Networks (CNNs) are specifically designed and well suited for image and grid-like data tasks. CNNs use convolutional filters (kernels) and pooling layers to capture spatial hierarchies such as edges, textures, shapes, and complete objects. Through local connectivity and weight sharing across the image, CNNs dramatically reduce the number of trainable parameters compared with fully connected layers and gain translation invariance.
+
+Recurrent Neural Networks (RNNs) and LSTMs
+Recurrent Neural Networks (RNNs) process sequential data such as time series or sentences by maintaining a hidden state that carries information from previous steps. Standard RNNs struggle with vanishing gradients over long sequences. Long Short-Term Memory (LSTM) and Gated Recurrent Unit (GRU) networks solve much of this limitation using gating mechanisms that control what information to remember or forget.
+
+Transformers
+Transformers replaced recurrence with self-attention mechanisms, allowing every token in a sequence to attend directly to every other token in parallel. This parallelization enables massive scaling on modern hardware and forms the backbone of Large Language Models (LLMs) such as BERT, GPT, Llama, and Mistral.
+
+Regularization in Deep Learning
+Because deep networks contain thousands to billions of parameters, they are prone to overfitting on limited datasets. Common regularization techniques include:
+- Dropout: Dropout reduces overfitting by randomly deactivating a fraction of neurons during each training step. This forces the network not to rely too heavily on any single neuron and encourages more robust, distributed representations. During inference, dropout is disabled.
+- Batch Normalization: Normalizes layer activations across each mini-batch to stabilize training and allow higher learning rates.
+- Weight Decay (L2 Regularization): Adds a penalty proportional to squared weight magnitudes to discourage overly complex weights.
+- Data Augmentation: Expands effective training data by applying random realistic transformations such as flips, crops, or rotations.
+
+Transfer Learning
+Transfer learning reuses a model pre-trained on a large general dataset (such as ImageNet or vast text corpora) and adapts it to a smaller target task via fine-tuning or feature extraction. Transfer learning reduces compute requirements, training time, and the amount of labeled data needed.

@@ -1,0 +1,53 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Secrets & environment files (keep .env.example tracked!)
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# Local databases & SQLite sidecar files
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Runtime data, private user uploads, generated indexes & evaluation outputs
+data/**
+!data/**/
+!data/**/.gitkeep
+data/users/**
+vector_db/*
+!vector_db/.gitkeep
+*.faiss
+*.index
+
+# Logs & temporary files
+*.log
+*.tmp
+*.temp
+*.bak
+scratch/
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

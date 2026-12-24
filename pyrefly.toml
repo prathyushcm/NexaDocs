@@ -1,0 +1,5 @@
+# Local Pyrefly configuration pointing to the Python 3.14 interpreter where
+# project dependencies (streamlit, supabase, faiss-cpu, etc.) are installed.
+# Remove or update this file if you later install packages into ./venv.
+python-interpreter-path = "C:/Python314/python.exe"
+search-path = ["."]

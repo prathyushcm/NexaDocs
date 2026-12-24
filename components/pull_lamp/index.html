@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100%;
+    height: 128px;
+    overflow: hidden;
+    background: transparent;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-start;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+
+  .stage {
+    position: relative;
+    width: 106px;
+    height: 128px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    touch-action: none;
+  }
+
+  /* Ambient light halo — bright in Light Mode, restrained in Dark Mode */
+  .halo {
+    position: absolute;
+    top: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 96px;
+    height: 76px;
+    border-radius: 50%;
+    pointer-events: none;
+    transition: opacity 0.4s ease, transform 0.4s ease;
+  }
+  .stage.lamp-on .halo {
+    background: radial-gradient(ellipse at 50% 18%,
+      rgba(255, 250, 235, 0.72) 0%,
+      rgba(198, 161, 91, 0.28) 38%,
+      rgba(198, 161, 91, 0.0) 74%);
+    opacity: 1;
+    transform: translateX(-50%) scale(1.06);
+  }
+  .stage.lamp-off .halo {
+    background: radial-gradient(ellipse at 50% 18%,
+      rgba(198, 161, 91, 0.30) 0%,
+      rgba(169, 133, 67, 0.08) 44%,
+      rgba(16, 16, 16, 0.0) 72%);
+    opacity: 0.75;
+    transform: translateX(-50%) scale(0.92);
+  }
+
+  .fixture {
+    position: relative;
+    transform-origin: 50% 0%;
+    will-change: transform;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .fixture.spring {
+    transition: transform 0.55s cubic-bezier(0.28, 1.56, 0.52, 1);
+  }
+
+  /* Interactive pull cord + 3D handle overlay */
+  .cord-layer {
+    position: absolute;
+    top: 38px;
+    left: 0;
+    width: 106px;
+    height: 74px;
+    z-index: 5;
+    pointer-events: none;
+  }
+  .cord-svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 106px;
+    height: 74px;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .handle-hit {
+    position: absolute;
+    left: 55px; /* aligns right beneath shade right-inner rim (x=67) */
+    top: 12px;
+    width: 24px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+    outline: none;
+    will-change: transform;
+  }
+  .handle-hit:active, .handle-hit.dragging {
+    cursor: grabbing;
+  }
+  .handle-bead {
+    width: 11px;
+    height: 15px;
+    border-radius: 50% 50% 48% 48% / 60% 60% 40% 40%;
+    background: linear-gradient(125deg, #EAD4A2 0%, #C6A15B 42%, #A98543 80%, #7D602B 100%);
+    box-shadow:
+      0 3px 6px rgba(0, 0, 0, 0.42),
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.65),
+      inset 0 -1px 2px rgba(60, 44, 18, 0.55);
+    border: 0.5px solid rgba(169, 133, 67, 0.7);
+    position: relative;
+    transition: transform 0.14s ease, box-shadow 0.18s ease;
+  }
+  .handle-hit:hover .handle-bead,
+  .handle-hit:focus-visible .handle-bead {
+    transform: scale(1.12);
+    box-shadow:
+      0 4px 10px rgba(198, 161, 91, 0.55),
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.85);
+  }
+  .handle-hit.armed .handle-bead {
+    box-shadow:
+      0 0 12px rgba(198, 161, 91, 0.85),
+      0 3px 8px rgba(0, 0, 0, 0.45),
+      inset 0 1px 2px rgba(255, 255, 255, 0.9);
+  }
+  .pull-hint {
+    position: absolute;
+    bottom: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    pointer-events: none;
+    transition: opacity 0.2s ease, color 0.2s ease;
+    white-space: nowrap;
+  }
+  .stage.lamp-on .pull-hint { color: #6E6C66; opacity: 0.72; }
+  .stage.lamp-off .pull-hint { color: #B8B6B0; opacity: 0.68; }
+  .stage.is-armed .pull-hint { color: #C6A15B; opacity: 1; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fixture.spring, .halo, .handle-bead, .pull-hint {
+      transition-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+  <div id="stage" class="stage lamp-off" aria-label="Pull cord lamp theme switch">
+    <div class="halo"></div>
+
+    <!-- Hanging lamp fixture SVG -->
+    <svg id="fixture" class="fixture" width="106" height="52" viewBox="0 0 106 52" fill="none">
+      <defs>
+        <linearGradient id="goldHousing" x1="22" y1="16" x2="84" y2="40" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#E7CF9B"/>
+          <stop offset="32%" stop-color="#C6A15B"/>
+          <stop offset="68%" stop-color="#A98543"/>
+          <stop offset="100%" stop-color="#7E612D"/>
+        </linearGradient>
+        <linearGradient id="goldWire" x1="51" y1="0" x2="55" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#A98543"/>
+          <stop offset="50%" stop-color="#E5CA90"/>
+          <stop offset="100%" stop-color="#8A6C35"/>
+        </linearGradient>
+        <radialGradient id="bulbOn" cx="50%" cy="35%" r="65%">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="55%" stop-color="#F7EED6"/>
+          <stop offset="100%" stop-color="#C6A15B"/>
+        </radialGradient>
+        <radialGradient id="bulbOff" cx="50%" cy="35%" r="65%">
+          <stop offset="0%" stop-color="#8F7340"/>
+          <stop offset="65%" stop-color="#3E3524"/>
+          <stop offset="100%" stop-color="#1E1C18"/>
+        </radialGradient>
+        <filter id="shadeShadow" x="0" y="0" width="120%" height="140%">
+          <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.38"/>
+        </filter>
+      </defs>
+
+      <!-- Ceiling canopy -->
+      <path d="M40 0 H66 L62 5 H44 Z" fill="url(#goldHousing)"/>
+      <!-- Suspension rod -->
+      <rect x="52" y="5" width="2" height="12" fill="url(#goldWire)"/>
+      <!-- Lamp socket cap -->
+      <rect x="46.5" y="15" width="13" height="6" rx="2.5" fill="url(#goldHousing)"/>
+      <!-- Shade housing (3D metallic brass cone) -->
+      <g filter="url(#shadeShadow)">
+        <path d="M46 20 H60 L79 39 H27 Z" fill="url(#goldHousing)"/>
+        <ellipse cx="53" cy="39" rx="26" ry="4.2" fill="#2A2419"/>
+        <ellipse cx="53" cy="39" rx="23.5" ry="3.2" fill="#191919" fill-opacity="0.55"/>
+      </g>
+      <!-- Bulb -->
+      <ellipse id="bulb" cx="53" cy="40.5" rx="7.2" ry="5" fill="url(#bulbOff)"/>
+      <!-- Specular rim highlight -->
+      <path d="M31 38 L47.5 21.5" stroke="#FAFAF8" stroke-opacity="0.38" stroke-width="1" stroke-linecap="round"/>
+    </svg>
+
+    <!-- Stretching pull cord SVG + draggable 3D bead handle -->
+    <div class="cord-layer">
+      <svg class="cord-svg" viewBox="0 0 106 74">
+        <line id="cord" x1="67" y1="0" x2="67" y2="27" stroke="#C6A15B" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <div id="handle" class="handle-hit" role="button" tabindex="0" aria-label="Pull cord down to toggle theme">
+        <div class="handle-bead"></div>
+      </div>
+    </div>
+
+    <div id="hint" class="pull-hint">PULL CORD</div>
+  </div>
+
+  <script>
+    (function () {
+      const stage = document.getElementById("stage");
+      const fixture = document.getElementById("fixture");
+      const bulb = document.getElementById("bulb");
+      const cord = document.getElementById("cord");
+      const handle = document.getElementById("handle");
+      const hint = document.getElementById("hint");
+
+      const BASE_CORD_LEN = 27;
+      const THRESHOLD = 22;
+      const MAX_DRAG = 40;
+
+      let currentTheme = "dark";
+      let seq = 0;
+      let dragging = false;
+      let startY = 0;
+      let dragY = 0;
+      let activePointerId = null;
+
+      function sendMsg(type, data) {
+        window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data || {}), "*");
+      }
+
+      function applyThemeVisual(theme) {
+        currentTheme = theme === "light" ? "light" : "dark";
+        const isLight = currentTheme === "light";
+        stage.classList.toggle("lamp-on", isLight);
+        stage.classList.toggle("lamp-off", !isLight);
+        bulb.setAttribute("fill", isLight ? "url(#bulbOn)" : "url(#bulbOff)");
+        if (!dragging) {
+          hint.textContent = isLight ? "PULL · DARK" : "PULL · LIGHT";
+        }
+      }
+
+      function renderPull(dy, withSpring) {
+        const clamped = Math.max(0, Math.min(MAX_DRAG, dy));
+        const eased = clamped <= 30 ? clamped : 30 + (clamped - 30) * 0.45;
+        fixture.classList.toggle("spring", !!withSpring);
+        fixture.style.transform = `translateY(${(eased * 0.08).toFixed(2)}px) rotate(${(eased * 0.075).toFixed(2)}deg)`;
+
+        if (withSpring) {
+          handle.style.transition = "transform 0.52s cubic-bezier(0.28, 1.56, 0.52, 1)";
+          cord.style.transition = "all 0.52s cubic-bezier(0.28, 1.56, 0.52, 1)";
+        } else {
+          handle.style.transition = "none";
+          cord.style.transition = "none";
+        }
+
+        handle.style.transform = `translateY(${eased.toFixed(1)}px)`;
+        cord.setAttribute("y2", (BASE_CORD_LEN + eased).toFixed(1));
+
+        const armed = clamped >= THRESHOLD;
+        handle.classList.toggle("armed", armed);
+        stage.classList.toggle("is-armed", armed);
+        if (dragging) {
+          hint.textContent = armed ? "RELEASE" : "PULL DOWN";
+        }
+      }
+
+      function triggerToggle() {
+        seq += 1;
+        sendMsg("streamlit:setComponentValue", { value: { toggle_seq: seq } });
+      }
+
+      handle.addEventListener("pointerdown", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dragging = true;
+        activePointerId = e.pointerId;
+        startY = e.clientY;
+        dragY = 0;
+        handle.classList.add("dragging");
+        try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+        renderPull(0, false);
+      });
+
+      handle.addEventListener("pointermove", function (e) {
+        if (!dragging || e.pointerId !== activePointerId) return;
+        e.preventDefault();
+        dragY = e.clientY - startY;
+        renderPull(dragY, false);
+      });
+
+      function finishDrag(e) {
+        if (!dragging) return;
+        if (activePointerId !== null && e && e.pointerId !== activePointerId) return;
+        const shouldToggle = dragY >= THRESHOLD;
+        dragging = false;
+        activePointerId = null;
+        dragY = 0;
+        handle.classList.remove("dragging");
+        renderPull(0, true);
+        if (shouldToggle) {
+          triggerToggle();
+        } else {
+          applyThemeVisual(currentTheme);
+        }
+      }
+
+      handle.addEventListener("pointerup", finishDrag);
+      handle.addEventListener("pointercancel", function () {
+        dragging = false;
+        activePointerId = null;
+        dragY = 0;
+        handle.classList.remove("dragging");
+        renderPull(0, true);
+        applyThemeVisual(currentTheme);
+      });
+
+      // Keyboard accessibility
+      handle.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          renderPull(THRESHOLD, false);
+          setTimeout(function () {
+            renderPull(0, true);
+            triggerToggle();
+          }, 120);
+        }
+      });
+
+      window.addEventListener("message", function (event) {
+        const msg = event.data;
+        if (!msg || msg.type !== "streamlit:render") return;
+        const args = msg.args || {};
+        if (typeof args.last_seq === "number" && args.last_seq > seq) {
+          seq = args.last_seq;
+        }
+        applyThemeVisual(args.theme || "dark");
+      });
+
+      sendMsg("streamlit:componentReady", { apiVersion: 1 });
+      sendMsg("streamlit:setFrameHeight", { height: 128 });
+      applyThemeVisual("dark");
+    })();
+  </script>
+</body>
+</html>
