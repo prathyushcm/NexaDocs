@@ -25,6 +25,7 @@ from src.auth.auth_service import (
     validate_email,
     validate_password_strength,
 )
+from src.utils.email_service import get_app_base_url
 from src.utils.logger import get_logger
 from supabase_client import create_supabase_client
 
@@ -150,11 +151,15 @@ class SupabaseAuthService:
 
         try:
             client = self._anon_client()
+            opts: dict[str, Any] = {"data": metadata}
+            redirect_url = get_app_base_url()
+            if redirect_url:
+                opts["email_redirect_to"] = redirect_url
             resp = client.auth.sign_up(
                 {
                     "email": norm_email,
                     "password": password,
-                    "options": {"data": metadata},
+                    "options": opts,
                 }
             )
         except Exception as exc:
@@ -346,7 +351,7 @@ class SupabaseAuthService:
         ok_email, norm_email = validate_email(email)
         if not ok_email:
             return False, norm_email
-        target_redirect = (redirect_to or os.getenv("APP_BASE_URL", "")).strip() or None
+        target_redirect = (redirect_to or "").strip() or get_app_base_url()
         try:
             client = self._anon_client()
             opts = {"redirect_to": target_redirect} if target_redirect else {}
@@ -356,6 +361,24 @@ class SupabaseAuthService:
         except Exception as exc:
             logger.warning("Supabase password reset failed: %s", type(exc).__name__)
             return False, _classify_auth_error(exc)
+
+    def verify_email_confirmation_token_hash(
+        self,
+        token_hash: str,
+        otp_type: str = "signup",
+    ) -> tuple[bool, str]:
+        """Verify a signup/email confirmation `?token_hash=...&type=signup` link server-side."""
+        th = (token_hash or "").strip()
+        if not th:
+            return False, "This confirmation link is invalid or has expired. Please try signing in or request a new email."
+        safe_type = otp_type if otp_type in ("signup", "email") else "signup"
+        try:
+            client = self._anon_client()
+            client.auth.verify_otp({"token_hash": th, "type": safe_type})
+            return True, "Your email address has been confirmed! Please sign in to continue."
+        except Exception as exc:
+            logger.warning("Supabase email confirmation failed: %s", type(exc).__name__)
+            return False, "This confirmation link is invalid or has expired. If you already confirmed your email, please sign in."
 
     def _bundle_from_auth_response(self, resp: Any) -> dict[str, Any] | None:
         """Build a session bundle from a Supabase Auth response without logging tokens."""

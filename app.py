@@ -303,6 +303,8 @@ def init_session_state() -> None:
         "tour_prompt_dismissed": False,
         "last_scrolled_tour_step": -1,
         "last_auth_notice": None,
+        "auth_profile": None,
+        "auth_verified_at": 0.0,
         "recovery_session": None,
         "recovery_error": None,
     }
@@ -337,6 +339,8 @@ def _clear_private_user_state() -> None:
         "tour_step",
         "tour_prompt_dismissed",
         "last_scrolled_tour_step",
+        "auth_profile",
+        "auth_verified_at",
         "recovery_session",
         "recovery_error",
     ):
@@ -353,12 +357,19 @@ def _clear_private_user_state() -> None:
                 st.session_state[key] = 0
             elif key == "last_scrolled_tour_step":
                 st.session_state[key] = -1
+            elif key == "auth_verified_at":
+                st.session_state[key] = 0.0
             else:
                 st.session_state[key] = None
     st.session_state.nav_page = "Dashboard"
     st.session_state.kb_version = st.session_state.get("kb_version", 0) + 1
     if "s" in st.query_params:
         del st.query_params["s"]
+
+
+def _invalidate_auth_profile_cache() -> None:
+    st.session_state.auth_profile = None
+    st.session_state.auth_verified_at = 0.0
 
 
 def _get_current_user(auth: AuthService | SupabaseAuthService) -> UserProfile | None:
@@ -370,6 +381,20 @@ def _get_current_user(auth: AuthService | SupabaseAuthService) -> UserProfile | 
         bundle = st.session_state.get("supabase_session")
         if not bundle:
             return None
+        now = time.time()
+        expires_at = float(bundle.get("expires_at") or 0)
+        cached_prof = st.session_state.get("auth_profile")
+        verified_at = float(st.session_state.get("auth_verified_at") or 0.0)
+        # Fast path: reuse THIS session's verified profile for up to 60s (never global cache!)
+        if (
+            isinstance(cached_prof, UserProfile)
+            and cached_prof.user_id == str(bundle.get("user_id") or "")
+            and (not expires_at or (expires_at - now) > 60)
+            and (now - verified_at) < 60.0
+        ):
+            st.session_state.auth_token = bundle["access_token"]
+            return cached_prof
+
         user, active_bundle = auth.validate_session_bundle(bundle)
         if user is None or active_bundle is None:
             _clear_private_user_state()
@@ -377,6 +402,8 @@ def _get_current_user(auth: AuthService | SupabaseAuthService) -> UserProfile | 
             return None
         st.session_state.supabase_session = active_bundle
         st.session_state.auth_token = active_bundle["access_token"]
+        st.session_state.auth_profile = user
+        st.session_state.auth_verified_at = now
         return user
 
     token = st.session_state.get("auth_token")
@@ -428,6 +455,7 @@ def _toggle_theme_once(new_seq: int, auth: AuthService, user: UserProfile | None
         st.query_params["theme"] = target
         if user is not None:
             auth.set_theme_preference(user.user_id, target)
+            _invalidate_auth_profile_cache()
         st.rerun()
 
 
@@ -442,10 +470,11 @@ def _invalidate_user_caches() -> None:
 
 
 def _handle_recovery_redirect(auth: SupabaseAuthService) -> None:
-    """Safely consume Supabase recovery redirect parameters (PKCE code or token_hash) without putting tokens in URLs."""
+    """Safely consume Supabase email confirmation & password recovery redirects without putting tokens in URLs."""
     qp = st.query_params
+    qp_type = str(qp.get("type", "") or "").lower()
     has_code = "code" in qp
-    has_token_hash = "token_hash" in qp and str(qp.get("type", "")).lower() == "recovery"
+    has_token_hash = "token_hash" in qp and qp_type in ("recovery", "signup", "email")
     has_err = "error" in qp or "error_code" in qp
     if not (has_code or has_token_hash or has_err):
         return
@@ -459,8 +488,23 @@ def _handle_recovery_redirect(auth: SupabaseAuthService) -> None:
         if key in qp:
             del qp[key]
 
-    # Do not carry over any previous user session into password recovery.
+    # Do not carry over any previous user session into verification or password recovery.
     _clear_private_user_state()
+
+    # Handle signup/email confirmation links cleanly -> route to Sign In
+    if qp_type in ("signup", "email"):
+        st.session_state.public_page = "signin"
+        if has_err:
+            st.session_state.last_auth_notice = (
+                "This confirmation link is invalid or has expired. If you already confirmed your email, please sign in."
+            )
+        elif has_token_hash:
+            ok_c, msg_c = auth.verify_email_confirmation_token_hash(token_hash, otp_type=qp_type)
+            st.session_state.last_auth_notice = msg_c
+        else:
+            st.session_state.last_auth_notice = "Your email address has been confirmed! Please sign in to continue."
+        st.rerun()
+
     st.session_state.public_page = "reset_password"
 
     if has_err:
@@ -501,6 +545,26 @@ IS_DARK = st.session_state.theme == "dark"
 def _load_cloud_docs(force: bool = False) -> tuple[list[dict[str, Any]], str | None]:
     if cloud_store is None or current_user is None:
         return [], None
+    # Fast path: reuse pg_docs_cache loaded for this session/version (avoids duplicate HTTPS query!)
+    if not force and USE_PGVECTOR and st.session_state.get("pg_docs_key") is not None:
+        pg_docs = st.session_state.get("pg_docs_cache") or []
+        return [
+            {
+                "id": d.get("id") or d.get("doc_id"),
+                "user_id": d.get("user_id"),
+                "file_name": d.get("file_name") or d.get("filename"),
+                "file_type": d.get("file_type"),
+                "storage_path": d.get("storage_path"),
+                "file_size_bytes": d.get("file_size_bytes", 0),
+                "file_size_display": d.get("file_size_display", "—"),
+                "status": d.get("raw_status") or ("ready" if d.get("status") == "Successfully indexed" else str(d.get("status", "uploaded")).lower()),
+                "num_pages": d.get("num_pages", 0),
+                "num_chunks": d.get("num_chunks", 0),
+                "created_at": d.get("upload_date", ""),
+                "updated_at": d.get("updated_at", ""),
+            }
+            for d in pg_docs
+        ], None
     if force or st.session_state.cloud_docs_loaded_for != current_user.user_id:
         ok, err, docs = cloud_store.list_documents(current_user.user_id)
         st.session_state.cloud_docs_loaded_for = current_user.user_id
@@ -517,6 +581,7 @@ def _refresh_cloud_docs() -> None:
 # ---------------------------------------------------------------------------
 # Strict Luxury Gold / White / Light Grey / Black CSS Design System
 # ---------------------------------------------------------------------------
+@st.cache_data(show_spinner=False)
 def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> str:
     if is_dark:
         palette = """
@@ -636,6 +701,9 @@ def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> s
         section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {
             box-shadow: inset 3px 0 0 #C6A15B, 0 0 0 2px rgba(198, 161, 91, 0.72), 0 0 20px rgba(198, 161, 91, 0.34) !important;
             animation: spotlightPulse 2s ease-in-out infinite !important;
+        }
+        .stMainBlockContainer, section.main .block-container {
+            padding-bottom: 10.5rem !important;
         }
         """
         if tour_active
@@ -889,13 +957,30 @@ def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> s
     .feat-title {{ font-size: 0.94rem; font-weight: 700; color: var(--text-primary); margin: 0.45rem 0 0.25rem 0; }}
     .feat-desc {{ font-size: 0.83rem; color: var(--text-secondary); line-height: 1.5; margin: 0; }}
 
-    /* Tour Spotlight & Guide Bar */
-    .tour-banner {{
-        background: var(--bg-card); border: 1px solid var(--gold); border-radius: var(--radius-md);
-        padding: 1rem 1.2rem 0.85rem 1.2rem; margin: 0.45rem 0 0.95rem 0;
-        box-shadow: 0 0 0 3px var(--focus-ring), var(--shadow-card);
+    /* Tour Spotlight & Sticky Bottom Action Bar */
+    .tour-sticky-marker {{ display: none !important; }}
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.tour-sticky-marker),
+    div[data-testid="stLayoutWrapper"]:has(.tour-sticky-marker),
+    div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] .tour-sticky-marker) {{
+        position: sticky !important;
+        bottom: 0.75rem !important;
+        z-index: 950 !important;
+        background: var(--bg-card) !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
+        border: 1px solid var(--gold) !important;
+        border-radius: var(--radius-md) !important;
+        padding: 0.85rem 1.1rem 0.75rem 1.1rem !important;
+        margin: 1rem 0 0.35rem 0 !important;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), 0 0 0 2px var(--focus-ring) !important;
     }}
-    .tour-progress-track {{ width: 100%; height: 4px; border-radius: 999px; background: var(--border-subtle); overflow: hidden; margin-top: 0.65rem; }}
+    .tour-banner {{
+        background: transparent;
+        border: none;
+        padding: 0 0 0.55rem 0;
+        margin: 0;
+    }}
+    .tour-progress-track {{ width: 100%; height: 4px; border-radius: 999px; background: var(--border-subtle); overflow: hidden; margin-top: 0.55rem; }}
     .tour-progress-fill {{ height: 100%; background: linear-gradient(90deg, #A98543, #C6A15B); border-radius: 999px; }}
     .tour-marker {{ display: none !important; }}
     [data-testid="stVerticalBlockBorderWrapper"]:has(.tour-marker),
@@ -904,10 +989,19 @@ def build_luxury_css(is_dark: bool, authenticated: bool, tour_active: bool) -> s
         padding: 0.75rem 0.95rem !important; margin: 0.2rem 0 0.75rem 0 !important;
         animation: spotlightPulse 2.1s ease-in-out infinite !important;
         background: var(--gold-tint) !important;
+        scroll-margin-top: 84px !important;
     }}
     .tour-pill {{
         display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.7rem; font-weight: 700;
         text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); margin-bottom: 0.25rem;
+    }}
+    @media (max-width: 768px) {{
+        div[data-testid="stVerticalBlockBorderWrapper"]:has(.tour-sticky-marker),
+        div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] .tour-sticky-marker) {{
+            bottom: 0.4rem !important;
+            padding: 0.7rem 0.75rem 0.6rem 0.75rem !important;
+        }}
+        .tour-banner p {{ font-size: 0.81rem !important; }}
     }}
 
     /* Premium Gold Waveform Loader */
@@ -1356,7 +1450,7 @@ def _scroll_to_tour_spotlight(step_idx: int) -> None:
             """<script>
             try {
                 const el = window.parent.document.querySelector('.tour-marker');
-                if (el && el.parentElement) { el.parentElement.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+                if (el && el.parentElement) { el.parentElement.scrollIntoView({behavior: 'smooth', block: 'start'}); }
             } catch (e) {}
             </script>""",
             height=0,
@@ -1472,59 +1566,89 @@ def _delete_account_dialog(user: UserProfile) -> None:
 # ---------------------------------------------------------------------------
 # Interactive 7-Step Cross-Page Tour Guide Bar
 # ---------------------------------------------------------------------------
+def _tour_go_step(new_idx: int) -> None:
+    bounded = max(0, min(len(_TOUR_STEPS) - 1, int(new_idx)))
+    st.session_state.tour_step = bounded
+    st.session_state.nav_page = _TOUR_STEPS[bounded]["page"]
+
+
+def _tour_end(user_id: str, completed_toast: bool = False) -> None:
+    auth.set_onboarding_completed(user_id, True)
+    _invalidate_auth_profile_cache()
+    st.session_state.tour_active = False
+    st.session_state.tour_prompt_dismissed = True
+    st.session_state.nav_page = "Dashboard"
+    if completed_toast:
+        st.toast("You're all set! Welcome to NexaDocs.")
+
+
 def _render_tour_bar(user: UserProfile) -> None:
     step_idx = max(0, min(len(_TOUR_STEPS) - 1, int(st.session_state.tour_step)))
     step = _TOUR_STEPS[step_idx]
     total = len(_TOUR_STEPS)
     pct = int(((step_idx + 1) / total) * 100)
-    example_html = f'<div class="chunk-box" style="margin:0.55rem 0 0.25rem 0;">{esc(step["example"])}</div>' if step["example"] else ""
+    example_html = f'<div class="chunk-box" style="margin:0.45rem 0 0.1rem 0;">{esc(step["example"])}</div>' if step["example"] else ""
 
-    st.markdown(
-        f'<div class="tour-banner">'
-        f'<div style="display:flex;align-items:center;justify-content:space-between;gap:0.8rem;flex-wrap:wrap;">'
-        f'<div style="display:flex;align-items:center;gap:0.6rem;">'
-        f'<span class="hero-icon-box" style="width:32px;height:32px;">{icon(step["icon"], "currentColor", 16)}</span>'
-        f'<div><div style="font-size:0.98rem;font-weight:700;color:var(--text-primary);">{esc(step["title"])}</div>'
-        f'<div style="font-size:0.74rem;color:var(--gold);font-weight:600;">Active Page: {esc(step["page"])}</div></div></div>'
-        f'<span class="badge badge-gold">Step {step_idx + 1} of {total}</span></div>'
-        f'<p style="font-size:0.88rem;color:var(--text-secondary);margin:0.5rem 0 0.1rem 0;line-height:1.55;">{esc(step["body"])}</p>'
-        f'{example_html}'
-        f'<div class="tour-progress-track"><div class="tour-progress-fill" style="width:{pct}%;"></div></div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    with st.container(border=True):
+        st.markdown(
+            f'<div class="tour-sticky-marker"></div>'
+            f'<div class="tour-banner">'
+            f'<div style="display:flex;align-items:center;justify-content:space-between;gap:0.65rem;flex-wrap:wrap;">'
+            f'<div style="display:flex;align-items:center;gap:0.55rem;">'
+            f'<span class="hero-icon-box" style="width:30px;height:30px;">{icon(step["icon"], "currentColor", 15)}</span>'
+            f'<div><div style="font-size:0.94rem;font-weight:700;color:var(--text-primary);">{esc(step["title"])}</div>'
+            f'<div style="font-size:0.72rem;color:var(--gold);font-weight:600;">Active Page: {esc(step["page"])}</div></div></div>'
+            f'<span class="badge badge-gold">Step {step_idx + 1} of {total}</span></div>'
+            f'<p style="font-size:0.85rem;color:var(--text-secondary);margin:0.4rem 0 0.05rem 0;line-height:1.48;">{esc(step["body"])}</p>'
+            f'{example_html}'
+            f'<div class="tour-progress-track"><div class="tour-progress-fill" style="width:{pct}%;"></div></div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
 
-    c1, c2, c3, c4 = st.columns([1.0, 1.0, 1.6, 1.2])
-    with c1:
-        if st.button("Skip Tour", key="tour_skip", width="stretch"):
-            auth.set_onboarding_completed(user.user_id, True)
-            st.session_state.tour_active = False
-            st.session_state.tour_prompt_dismissed = True
-            st.session_state.nav_page = "Dashboard"
-            st.rerun()
-    with c2:
-        if st.button("Back", key="tour_back", disabled=(step_idx == 0), width="stretch"):
-            new_i = step_idx - 1
-            st.session_state.tour_step = new_i
-            st.session_state.nav_page = _TOUR_STEPS[new_i]["page"]
-            st.rerun()
-    with c3:
-        st.markdown("")
-    with c4:
-        if step_idx < total - 1:
-            if st.button("Next", key="tour_next", type="primary", width="stretch"):
-                new_i = step_idx + 1
-                st.session_state.tour_step = new_i
-                st.session_state.nav_page = _TOUR_STEPS[new_i]["page"]
-                st.rerun()
-        else:
-            if st.button("Finish Tour", key="tour_finish", type="primary", width="stretch"):
-                auth.set_onboarding_completed(user.user_id, True)
-                st.session_state.tour_active = False
-                st.session_state.tour_prompt_dismissed = True
-                st.session_state.nav_page = "Dashboard"
-                st.toast("You're all set! Welcome to NexaDocs.")
-                st.rerun()
+        c1, c2, c3, c4 = st.columns([1.0, 1.0, 1.4, 1.25], vertical_alignment="center")
+        with c1:
+            st.button(
+                "Skip Tour",
+                key="tour_skip",
+                width="stretch",
+                on_click=_tour_end,
+                args=(user.user_id, False),
+            )
+        with c2:
+            st.button(
+                "Back",
+                key="tour_back",
+                disabled=(step_idx == 0),
+                width="stretch",
+                on_click=_tour_go_step,
+                args=(step_idx - 1,),
+            )
+        with c3:
+            st.markdown(
+                f'<div style="text-align:center;font-size:0.75rem;color:var(--text-muted);font-weight:600;">'
+                f'Step {step_idx + 1} of {total}</div>',
+                unsafe_allow_html=True,
+            )
+        with c4:
+            if step_idx < total - 1:
+                st.button(
+                    "Next",
+                    key="tour_next",
+                    type="primary",
+                    width="stretch",
+                    on_click=_tour_go_step,
+                    args=(step_idx + 1,),
+                )
+            else:
+                st.button(
+                    "Finish Tour",
+                    key="tour_finish",
+                    type="primary",
+                    width="stretch",
+                    on_click=_tour_end,
+                    args=(user.user_id, True),
+                )
 
     if step_idx < total - 1:
         _scroll_to_tour_spotlight(step_idx)
@@ -1940,14 +2064,35 @@ if USE_PGVECTOR:
         vector_store=_pg_store,
     )
     _pg_cache_key = (user.user_id, st.session_state.kb_version, cfg_key)
-    if st.session_state.pg_stats_key != _pg_cache_key:
-        st.session_state.pg_stats_cache = pipeline.get_dashboard_stats()
-        st.session_state.pg_stats_key = _pg_cache_key
     if st.session_state.pg_docs_key != _pg_cache_key:
         st.session_state.pg_docs_cache = pipeline.list_documents()
         st.session_state.pg_docs_key = _pg_cache_key
-    stats = st.session_state.pg_stats_cache
     docs_cache = st.session_state.pg_docs_cache
+    if st.session_state.pg_stats_key != _pg_cache_key:
+        # Derive dashboard metrics from the already-fetched docs list (1 HTTPS call instead of 4!)
+        indexed_docs = [d for d in docs_cache if d.get("status") == "Successfully indexed"]
+        failed_docs = [d for d in docs_cache if d.get("status") in ("Failed", "failed")]
+        total_chunks = sum(int(d.get("num_chunks") or 0) for d in docs_cache)
+        active_model = str(getattr(pipeline.llm_client, "model", pipeline.config.ollama_model))
+        st.session_state.pg_stats_cache = {
+            "total_documents": len(docs_cache),
+            "indexed_documents": len(indexed_docs),
+            "failed_documents": len(failed_docs),
+            "total_chunks": total_chunks,
+            "vector_db_ready": len(indexed_docs) > 0 and total_chunks > 0,
+            "vector_db_dimension": int(settings.embedding_dimension),
+            "vector_backend": "pgvector",
+            "embedding_model": pipeline.config.embedding_model_name,
+            "llm_provider": pipeline.llm_provider,
+            "llm_model": active_model,
+            "ollama_model": active_model,
+            "ollama_base_url": pipeline.config.ollama_base_url,
+            "chunk_size": pipeline.config.chunk_size,
+            "chunk_overlap": pipeline.config.chunk_overlap,
+            "top_k": pipeline.config.top_k,
+        }
+        st.session_state.pg_stats_key = _pg_cache_key
+    stats = st.session_state.pg_stats_cache
 else:
     pipeline = get_user_pipeline(user.user_id, user.pref_top_k, user.pref_min_score, user.pref_chunk_size, user.pref_chunk_overlap)
     stats = _cached_user_stats(user.user_id, st.session_state.kb_version, cfg_key)
@@ -3078,6 +3223,7 @@ def render_settings_page() -> None:
                 if st.form_submit_button("Save Profile", type="primary", icon=":material/save:"):
                     ok, msg, _ = auth.update_profile(user.user_id, new_name)
                     if ok:
+                        _invalidate_auth_profile_cache()
                         st.toast(msg)
                         st.rerun()
                     else:
@@ -3123,6 +3269,7 @@ def render_settings_page() -> None:
                 if saved:
                     ok, msg = auth.update_user_preferences(user.user_id, int(n_topk), float(n_score), int(n_chunk), int(n_overlap))
                     if ok:
+                        _invalidate_auth_profile_cache()
                         get_user_pipeline.clear()
                         _invalidate_user_caches()
                         st.toast(msg)
@@ -3137,6 +3284,7 @@ def render_settings_page() -> None:
                         _DEFAULT_PREFS["chunk_size"],
                         _DEFAULT_PREFS["chunk_overlap"],
                     )
+                    _invalidate_auth_profile_cache()
                     get_user_pipeline.clear()
                     _invalidate_user_caches()
                     st.toast("Preferences reset to defaults.")
@@ -3144,11 +3292,9 @@ def render_settings_page() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Render Authenticated Shell + Footer at Bottom
+# Render Authenticated Shell + Sticky Product Tour + Footer at Bottom
 # ---------------------------------------------------------------------------
 render_topbar()
-if st.session_state.tour_active:
-    _render_tour_bar(user)
 
 _ROUTES = {
     "Dashboard": render_dashboard_page,
@@ -3163,5 +3309,8 @@ if st.session_state.nav_page in INFO_PAGES:
     render_info_page(st.session_state.nav_page, authenticated=True)
 else:
     _ROUTES.get(st.session_state.nav_page, render_dashboard_page)()
+
+if st.session_state.tour_active:
+    _render_tour_bar(user)
 
 render_footer(authenticated=True)

@@ -12,13 +12,21 @@ from typing import Any, Callable
 import streamlit as st
 
 from src.auth.auth_service import AuthService, UserProfile
+from src.utils.email_service import get_support_email, read_config_value, send_support_email
 
 PRIVACY_POLICY_VERSION = os.getenv("PRIVACY_POLICY_VERSION", "1.0.0")
 PRIVACY_EFFECTIVE_DATE = "2026-12-23"
 TERMS_VERSION = "1.0.0"
-OPERATOR_NAME = os.getenv("OPERATOR_NAME", "[Operator / Organization Name]")
-SUPPORT_EMAIL = os.getenv("SUPPORT_EMAIL", "[support@example.com]")
-LEGAL_JURISDICTION = os.getenv("LEGAL_JURISDICTION", "[Governing Jurisdiction]")
+
+
+def _operator_name() -> str:
+    val = read_config_value("OPERATOR_NAME", "")
+    return "" if (val.startswith("[") and val.endswith("]")) else val
+
+
+def _legal_jurisdiction() -> str:
+    val = read_config_value("LEGAL_JURISDICTION", "")
+    return "" if (val.startswith("[") and val.endswith("]")) else val
 
 INFO_PAGES: set[str] = {
     "about",
@@ -36,30 +44,35 @@ def _esc(val: Any) -> str:
     return html.escape(str(val if val is not None else ""))
 
 
-def _go(target: str, authenticated: bool, start_tour: Callable[[], None], sign_out: Callable[[], None]) -> None:
+def _go(
+    target: str,
+    authenticated: bool,
+    start_tour: Callable[[], None],
+    sign_out: Callable[[], None],
+    *,
+    do_rerun: bool = True,
+) -> None:
     if target == "__tour__":
         if authenticated:
             start_tour()
         else:
             st.session_state.public_page = "how_to_use"
-        st.rerun()
     elif target == "__signout__":
         sign_out()
+        return
     elif target in ("#features", "#how-it-works"):
         st.session_state.public_page = "landing"
         st.session_state.landing_scroll_target = target.lstrip("#")
-        st.rerun()
     elif target in ("Dashboard", "Chat Workspace", "Documents", "Knowledge Base", "Evaluation", "Settings"):
         if authenticated:
             st.session_state.nav_page = target
         else:
             st.session_state.public_page = "signin"
-        st.rerun()
     elif authenticated:
         st.session_state.nav_page = target
-        st.rerun()
     else:
         st.session_state.public_page = target
+    if do_rerun:
         st.rerun()
 
 
@@ -291,10 +304,13 @@ def render_privacy_policy(
                 unsafe_allow_html=True,
             )
 
+    op_name = _operator_name() or "NexaDocs"
+    sup_email = get_support_email()
+    jurisdiction = _legal_jurisdiction() or "applicable local law"
+    contact_line = f"`{sup_email}`" if sup_email else "the **Contact & Support** page"
     with st.container(border=True):
         st.markdown(
-            f"**Operator / Data Controller:** `{OPERATOR_NAME}` · **Privacy Contact:** `{SUPPORT_EMAIL}` · **Jurisdiction:** `{LEGAL_JURISDICTION}`\n\n"
-            "> *Owner notice:* Replace bracketed placeholder details via environment variables (`OPERATOR_NAME`, `SUPPORT_EMAIL`, `LEGAL_JURISDICTION`) and obtain legal counsel review prior to public launch.\n\n"
+            f"**Data Controller:** `{op_name}` · **Privacy Contact:** {contact_line} · **Jurisdiction:** `{jurisdiction}`\n\n"
             "**1. Information Collected**\n"
             "We collect only the information needed to operate your NexaDocs workspace: account details, uploaded documents, derived text/embeddings, chat and evaluation history, workspace preferences, support tickets, and minimal security/audit event logs.\n\n"
             "**2. Account Information**\n"
@@ -323,7 +339,7 @@ def render_privacy_policy(
             "**12. Incident and Breach Handling**\n"
             "Suspected unauthorized access is contained by revoking sessions and rotating secrets, investigated via minimal non-PII security logs, remediated, and notified according to applicable legal requirements.\n\n"
             "**13. Privacy Contact and Grievance Process**\n"
-            f"Submit privacy inquiries or grievances to `{SUPPORT_EMAIL}` or via the **Contact & Support** page (retaining your `NX-` ticket reference).\n\n"
+            f"Submit privacy inquiries or grievances via {contact_line} or the **Contact & Support** page (retaining your `NX-` ticket reference).\n\n"
             "**14. Policy Update History**\n"
             f"| Version | Effective Date | Summary |\n| --- | --- | --- |\n| `{PRIVACY_POLICY_VERSION}` | `{PRIVACY_EFFECTIVE_DATE}` | Initial versioned Privacy Policy with registration acknowledgement tracking. |\n\n"
             f"**15. Effective Date**\nEffective as of **{PRIVACY_EFFECTIVE_DATE}**."
@@ -332,10 +348,13 @@ def render_privacy_policy(
 
 def render_terms_of_service(render_hero: Callable[..., None]) -> None:
     render_hero("lock", "Terms of Service", f"Version {TERMS_VERSION} · Effective Date: {PRIVACY_EFFECTIVE_DATE}")
+    op_name = _operator_name() or "NexaDocs"
+    sup_email = get_support_email()
+    jurisdiction = _legal_jurisdiction() or "applicable local law"
+    contact_line = f"`{sup_email}`" if sup_email else "the **Contact & Support** page"
     with st.container(border=True):
         st.markdown(
-            f"**Operator:** `{OPERATOR_NAME}` · **Contact:** `{SUPPORT_EMAIL}` · **Applicable Jurisdiction:** `{LEGAL_JURISDICTION}`\n\n"
-            "> *Owner notice:* These terms are draft operational wording and should be reviewed by qualified legal counsel before commercial launch. No legal entity is invented.\n\n"
+            f"**Service:** `{op_name}` · **Contact:** {contact_line} · **Applicable Jurisdiction:** `{jurisdiction}`\n\n"
             "**1. Acceptance of Terms:** By creating an account or accessing NexaDocs, you agree to these Terms and acknowledge our Privacy Policy.\n\n"
             "**2. Eligibility:** You must be legally permitted to form a binding agreement in your jurisdiction to register an account.\n\n"
             "**3. Account Responsibilities:** Provide accurate registration details and use NexaDocs only for lawful purposes within your assigned workspace.\n\n"
@@ -349,8 +368,8 @@ def render_terms_of_service(render_hero: Callable[..., None]) -> None:
             "**11. Suspension and Account Termination:** Operators may suspend or terminate accounts that violate these Terms or threaten system availability or security.\n\n"
             "**12. Data Deletion:** You may permanently delete your account under **Settings → Profile → Delete Account**. See the **Data Deletion** page for lifecycle details and backup caveats.\n\n"
             "**13. Limitation of Liability:** To the extent permitted by applicable law, the operator is not liable for indirect, incidental, or consequential damages arising from use of the service or reliance on AI-generated outputs.\n\n"
-            f"**14. Applicable Law and Dispute Handling:** Governed by the laws of `{LEGAL_JURISDICTION}`, subject to mandatory local consumer protections. Disputes should first be raised via `{SUPPORT_EMAIL}`.\n\n"
-            f"**15. Contact Information:** `{OPERATOR_NAME}` — `{SUPPORT_EMAIL}`."
+            f"**14. Applicable Law and Dispute Handling:** Governed by the laws of `{jurisdiction}`, subject to mandatory local consumer protections. Disputes should first be raised via {contact_line}.\n\n"
+            f"**15. Contact Information:** `{op_name}` — {contact_line}."
         )
 
 
@@ -374,7 +393,7 @@ def render_data_deletion_page(
             "8. **Pending processing jobs** — In hosted Supabase mode, cascading foreign keys clear `document_processing_jobs`.\n"
             "9. **Minimal audit log** — A non-PII entry (hashed actor ID, timestamp, status) is written to `account_deletion_audit`.\n"
             "10. **Honest backup note** — Active server records are removed immediately; immutable backups (if enabled by your hosting provider) expire only when that provider's backup retention window elapses.\n\n"
-            f"If a deletion error ever occurs, retry or contact support at `{SUPPORT_EMAIL}`."
+            f"If a deletion error ever occurs, retry or reach out via {f'`{get_support_email()}`' if get_support_email() else 'the **Contact & Support** page'}."
         )
         c1, c2 = st.columns(2)
         with c1:
@@ -420,15 +439,21 @@ def render_contact_support(
     start_tour: Callable[[], None],
     sign_out: Callable[[], None],
 ) -> None:
-    render_hero("mail", "Contact & Support", "Submit a validated support request and receive a real persisted ticket reference.")
-    st.markdown(
-        f'<div class="glass-card">'
-        f'<div class="kv-row"><span class="kv-key">Operator</span><span class="kv-val">{_esc(OPERATOR_NAME)}</span></div>'
-        f'<div class="kv-row"><span class="kv-key">Configurable Support Email</span><span class="kv-val mono">{_esc(SUPPORT_EMAIL)}</span></div>'
-        f'<div class="kv-row"><span class="kv-key">Anti-Spam Protection</span><span class="kv-val">Validation + Honeypot + 5 tickets/hr rate limit</span></div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    render_hero("mail", "Contact & Support", "Have a question or need help? Send us a message and receive a ticket reference.")
+    recipient = get_support_email()
+    if recipient:
+        st.markdown(
+            f'<div class="glass-card" style="padding:0.9rem 1.15rem;">'
+            f'<div style="font-size:0.86rem;color:var(--text-secondary);">Your support message will be sent to: '
+            f'<strong class="mono" style="color:var(--text-primary);">{_esc(recipient)}</strong></div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.warning(
+            "A receiving support email address is not configured yet. "
+            "Submitted messages will be saved as support tickets in NexaDocs, but no email will be sent until `SUPPORT_EMAIL` is configured."
+        )
 
     with st.form("support_ticket_form"):
         em = st.text_input("Your email address", value=user.email if user else "", placeholder="you@example.com")
@@ -442,7 +467,7 @@ def render_contact_support(
     if sent:
         loader = st.empty()
         with loader.container():
-            render_loader("Saving your support ticket...")
+            render_loader("Submitting your support request...")
         ok, info_msg, ticket_ref = auth.create_support_ticket(
             em,
             subj,
@@ -450,10 +475,22 @@ def render_contact_support(
             user_id=user.user_id if user else None,
             honeypot=hp,
         )
-        loader.empty()
         if ok and ticket_ref:
-            st.success(f"{info_msg} Keep this reference for follow-up.")
+            email_ok, email_status, email_msg = send_support_email(
+                ticket_ref=ticket_ref,
+                sender_email=em,
+                subject=subj,
+                message=msg,
+            )
+            loader.empty()
+            if email_ok and email_status == "sent":
+                st.success(f"{email_msg} Ticket reference: **{ticket_ref}**.")
+            elif email_status in ("smtp_not_configured", "not_configured"):
+                st.warning(f"Your support ticket (**{ticket_ref}**) was saved. {email_msg}")
+            else:
+                st.error(f"Ticket **{ticket_ref}** was saved, but email delivery failed. {email_msg}")
         else:
+            loader.empty()
             st.error(info_msg)
 
     if user is not None:
@@ -556,12 +593,20 @@ def render_footer(
         with col:
             st.markdown(f'<div class="footer-col-marker"></div><div class="footer-heading">{heading}</div>', unsafe_allow_html=True)
             for idx, (label, target) in enumerate(items):
-                # Keep unique keys even when Profile and Settings route to Settings
+                # Use on_click callback so navigation runs in a single script pass (no double rerun)
                 btn_key = f"ftr_{scope}_{heading.lower()}_{idx}"
-                if st.button(label, key=btn_key, width="stretch"):
-                    _go(target, authenticated, start_tour, sign_out)
+                st.button(
+                    label,
+                    key=btn_key,
+                    width="stretch",
+                    on_click=_go,
+                    args=(target, authenticated, start_tour, sign_out),
+                    kwargs={"do_rerun": False},
+                )
 
+    sup_email = get_support_email()
+    sup_part = f" · Support: {_esc(sup_email)}" if sup_email else ""
     st.markdown(
-        f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected. · Support: {_esc(SUPPORT_EMAIL)}</div>',
+        f'<div class="nexa-footer-copy">© 2026 NexaDocs · Your documents. Your knowledge. Intelligently connected.{sup_part}</div>',
         unsafe_allow_html=True,
     )
