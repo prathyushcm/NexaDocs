@@ -2,248 +2,218 @@
 
 > **Your documents. Your knowledge. Intelligently connected.**
 
-**[Live Demo](https://rag-nexadocs.streamlit.app/)** · **[GitHub Source Code](https://github.com/prathyushcm/NexaDocs)**
+A multi-user **Document Question Answering (RAG) Workspace** built with **Next.js (App Router), React, TypeScript, Tailwind CSS**, and **Vercel**, reusing the existing **Supabase (Auth, PostgreSQL, `pgvector`, private Storage)** project and **Google Gemini API (Free Tier)**, paired with a configurable Python FastAPI microservice for 384-dimensional `all-MiniLM-L6-v2` embeddings.
 
-A multi-user **Document Question Answering (RAG) Workspace** built with **Python**, **Streamlit**, **Supabase (Auth, private Storage & PostgreSQL `pgvector`)**, **sentence-transformers (`all-MiniLM-L6-v2`)**, **Google Gemini API (Free Tier)**, and full local fallback (**SQLite**, **FAISS**, **Ollama**).
-
----
-
-## Problem Statement
-
-People working with long PDFs, technical manuals, research papers, and notes struggle to find exact answers quickly using basic keyword search. General-purpose AI chatbots often guess or hallucinate without grounding answers in your actual files.
-
-**NexaDocs** solves this by indexing your private PDF and TXT documents as semantic vectors, retrieving only the most relevant excerpts for your account, and generating **source-cited answers** with document names, page numbers, chunk IDs, similarity scores, and expandable context.
+> **Pre-Launch Status:** Local application code, unit tests, mocked integration tests, build, security checks, and browser E2E checks are implemented inside [`web/`](web/) and [`services/embedding_service/`](services/embedding_service/). See [`FINAL_LOCALHOST_VERIFICATION_REPORT.md`](FINAL_LOCALHOST_VERIFICATION_REPORT.md) and [`FINAL_PRODUCTION_DEPLOYMENT_REPORT.md`](FINAL_PRODUCTION_DEPLOYMENT_REPORT.md) for the latest verification results, remaining prerequisites, and deployment blockers. The original Python/Streamlit application remains intact in the repository root as a fallback.
 
 ---
 
-## Main Features
+## Project Overview
 
-- **Multi-User Authentication & Isolation** — Supabase Auth (sign up, email verification, sign in, token refresh, sign out, password recovery via PKCE / `token_hash`) with strict Row Level Security (`auth.uid() = user_id`), plus an offline SQLite `scrypt` fallback with brute-force lockout.
-- **Persistent Cloud Document Storage** — Private Supabase Storage bucket (`nexadocs-files`) scoped under `<user_id>/<unique_filename>` with upload, list, download, safe replace, and rollback-protected delete.
-- **Hybrid Vector Storage (`pgvector` + FAISS Fallback)** — Persistent 384-dimensional embeddings stored in Supabase PostgreSQL `pgvector` (HNSW cosine index, composite tenant-safe foreign keys, `SECURITY INVOKER` RPC) with automatic local FAISS fallback for offline development.
-- **Dual LLM Support (Gemini Free Tier + Ollama Fallback)** — Uses Google's official `google-genai` SDK strictly restricted to free-tier-eligible Flash models (`vertexai=False`; never silently switches to paid models), with local Ollama (`llama3.2:3b`) as an offline fallback.
-- **Document Processing Pipeline** — Drag-and-drop multi-file upload, PDF magic-byte & TXT binary validation, SHA-256 duplicate detection, page-preserving extraction, configurable chunking, processing job stage tracking (`document_processing_jobs`), and duplicate-free re-indexing.
-- **Source-Cited Chat Workspace** — Streaming answers, optional document filtering, persistent chat history, expandable retrieved chunks, similarity scores, and prompt-injection framing (`<untrusted_document_context>`).
-- **Evaluation Dashboard** — Built-in 12-question benchmark suite computing Retrieval Hit Rate, Keyword Coverage, Token F1, and Grounding Score with Altair charts and saved evaluation history.
-- **Guided Experience & Legal Pages** — Separate Landing / Sign In / Sign Up / Reset Password pages, interactive 7-step cross-page Product Tour, searchable Help Center & FAQ, versioned Privacy Policy acceptance, Terms of Service, Data Deletion page, and Contact & Support tickets (`NX-`).
-- **Dark / Light Theme** — Luxury minimalist gold, white, light-grey, and charcoal theme toggled via an interactive pull-cord lamp control.
+Working across long PDFs, manuals, research papers, and notes with basic keyword search makes finding accurate answers slow, while ungrounded chatbots can invent facts. **NexaDocs** indexes each user's private PDF and TXT documents as 384-dimensional semantic vectors in Supabase PostgreSQL (`pgvector`), retrieves the most relevant passages strictly scoped to the authenticated user via Row Level Security (`FORCE ROW LEVEL SECURITY`), and generates source-cited answers with document names, page numbers, similarity scores, and expandable excerpts.
+
+---
+
+## Features
+
+- **Supabase Authentication & Sessions** — Registration, email confirmation (`/auth/callback`), sign in, token refresh (`src/proxy.ts`), CSRF-safe POST sign out (`/auth/signout`), and password recovery using HTTP-only cookie sessions (`@supabase/ssr`).
+- **Strict Multi-User Isolation** — Per-user JWT scoping across PostgreSQL tables, `match_document_chunks` RPC, and private Storage paths (`<user_id>/<unique_filename>`).
+- **Document Upload & Vault** — Drag-and-drop PDF/TXT upload (up to 50 MB via direct signed upload URLs), extension and magic-byte validation, SHA-256 deduplication, cancellation cleanup, safe re-indexing with backup/restore on transient DB errors, and processing stage tracking (`document_processing_jobs`).
+- **RAG Pipeline & Citations** — Text extraction (`unpdf` + UTF-8/Latin-1 TXT), NFKC cleaning, overlapping chunking (`650` chars / `120` overlap default), 384-dim cosine similarity search (`pgvector`), `<untrusted_document_context>` prompt framing, and Google Gemini Free Tier NDJSON streaming responses with Stop/Abort support.
+- **Chat Conversations & History** — Persistent multi-turn workspace backed by `chat_conversations` and `chat_messages`, document filtering, New Chat, and conversation deletion.
+- **Knowledge Base & Evaluation** — Search, filter, chunk preview, 12-question evaluation benchmark (Hit Rate, Keyword Coverage, Token F1, Grounding Score), JSON export, and saved `evaluation_runs`.
+- **Support, Legal & Themes** — Contact & Support tickets (`support_tickets` minimal returning, honeypot, rate limiting, and server-side SMTP delivery with the recipient address hidden from UI), Help Center, FAQ, versioned Privacy Policy, Terms of Service, Data Deletion lifecycle page, and Dark/Light luxury gold theme.
+- **Honest Limitations** — Self-service full Supabase Auth account deletion is **not implemented** (requires an approved privileged server-side endpoint holding `service_role`).
 
 ---
 
 ## Technology Stack
 
-| Layer | Cloud Mode (Default when configured) | Local Fallback Mode |
+| Layer | Next.js Application (`web/` — Vercel) | Legacy Fallback (Repository Root) |
 | --- | --- | --- |
-| **Frontend** | Python + Streamlit | Python + Streamlit |
-| **Authentication** | Supabase Auth (JWT + RLS) | SQLite (`hashlib.scrypt` + sessions) |
-| **File Storage** | Supabase Storage (`nexadocs-files`, private) | `data/users/<user_id>/documents/` |
-| **Vector Database** | Supabase PostgreSQL + `pgvector` (384-dim HNSW) | `faiss-cpu` (`IndexFlatIP`) |
-| **Embeddings** | `sentence-transformers/all-MiniLM-L6-v2` (384-dim) | `sentence-transformers/all-MiniLM-L6-v2` |
-| **LLM Inference** | Google Gemini API Free Tier (`google-genai`) | Ollama (`llama3.2:3b`) |
-| **Document Parsing** | `pypdf` + `langchain-text-splitters` | `pypdf` + `langchain-text-splitters` |
-| **Charts & Data** | Altair, Pandas, NumPy | Altair, Pandas, NumPy |
-| **Testing** | `pytest` (offline mocked tests) | `pytest` |
+| **Frontend** | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4 | Python + Streamlit (`app.py`) |
+| **Backend / API** | Next.js Route Handlers (Node.js runtime) | Python modules (`src/`) |
+| **Authentication** | Supabase Auth (`@supabase/ssr` cookie sessions) | Supabase Auth / SQLite `scrypt` fallback |
+| **Database & Vectors** | Existing Supabase PostgreSQL + `pgvector` (384-dim) | Supabase `pgvector` / local `faiss-cpu` |
+| **File Storage** | Existing private Supabase Storage bucket (`nexadocs-files`) | Supabase Storage / local per-user folders |
+| **Embeddings** | `services/embedding_service/` (FastAPI, `all-MiniLM-L6-v2`, 384-dim) | `sentence-transformers` (PyTorch, local) |
+| **LLM Inference** | Google Gemini API (Free Tier Flash allowlist, server-side) | Google Gemini Free Tier / local Ollama |
+| **Hosting** | Vercel (Root Directory: `web`) + external free-tier host for embeddings | Local Python runtime |
 
 ---
 
-## Architecture & How the RAG Pipeline Works
+## Architecture Overview
 
 ```text
-PDF / TXT Upload
-  → Validation (extension, size, signature, SHA-256)
-  → Upload to private Storage (`nexadocs-files/<user_id>/<file>`)
-  → In-memory extraction (`document_loader.py`) & cleaning (`text_cleaner.py`)
-  → Overlapping chunking (`text_splitter.py`: default 650 chars, 120 overlap)
-  → L2-normalized 384-dim embeddings (`all-MiniLM-L6-v2`)
-  → Batch persistence in `document_chunks` + `document_embeddings` (job stages in `document_processing_jobs`)
+Browser (Next.js App Router, React, TypeScript, Tailwind CSS)
+  ├── Public pages: /, /login, /signup, /forgot-password, /reset-password,
+  │                 /about, /help, /faq, /privacy, /terms, /data-deletion, /contact
+  ├── Protected pages: /dashboard, /documents, /chat, /knowledge-base, /evaluation, /settings
+  │     └── Enforced by src/proxy.ts + server-side requirePageUser() (supabase.auth.getUser())
+  └── Direct signed upload URLs for PDF/TXT files (up to 50 MB)
+        └── Private Supabase Storage: nexadocs-files/<user_id>/<unique_filename>
 
-User Question
-  → Embed question with `all-MiniLM-L6-v2` (384-dim)
-  → Call `public.match_document_chunks()` RPC (cosine similarity, RLS-enforced, optional doc filters)
-  → Wrap retrieved excerpts in `<untrusted_document_context>` tags (`prompt_templates.py`)
-  → Stream answer from Gemini Free Tier (or local Ollama fallback)
-  → Display answer + source filenames, page numbers, similarity scores & chunk context
+Next.js Route Handlers (Node.js runtime — server-only secrets)
+  ├── Same-origin CSRF check + per-instance sliding-window rate limiting
+  ├── Document extraction, cleaning, chunking -> document_chunks / document_processing_jobs
+  ├── HTTP client -> services/embedding_service/ (Bearer auth, 384-dim all-MiniLM-L6-v2)
+  ├── Semantic retrieval -> public.match_document_chunks() RPC (user JWT / RLS enforced)
+  ├── Google Gemini Free Tier streaming -> chat_messages
+  └── Support ticket insert (minimal returning) + nodemailer SMTP (hidden recipient)
 ```
 
-See [docs/architecture.md](docs/architecture.md) for the full Mermaid diagram, data flow, and security boundaries.
+> **Embedding Compatibility Note:** The live database enforces `extensions.vector(384)` with `all-MiniLM-L6-v2` (`CHECK (embedding_dim = 384)`). PyTorch + `sentence-transformers` exceeds Vercel serverless bundle limits, and Hugging Face's Inference Providers router no longer provides free monthly credits (`$0.00` / HTTP 402). The companion microservice in [`services/embedding_service/`](services/embedding_service/) serves exact L2-normalized 384-dim vectors and must be hosted separately on a compatible host (see [`services/embedding_service/README.md`](services/embedding_service/README.md)).
 
 ---
 
-## Supabase Integration Overview
-
-When `SUPABASE_URL` and `SUPABASE_KEY` (publishable/anon key) are configured:
-- **Authentication**: Each user gets an isolated JWT session; requests create a fresh uncached Supabase client scoped with `Authorization: Bearer <access_token>` so PostgreSQL **Row Level Security (`FORCE ROW LEVEL SECURITY`)** is enforced everywhere.
-- **Storage**: Uploaded PDF/TXT files live in the private `nexadocs-files` bucket under `<user_id>/<unique_filename>`.
-- **Database Tables**:
-  - Core: `profiles`, `documents` (`status`: `uploaded`, `processing`, `ready`, `failed`), `policy_acceptances`, `support_tickets`, `chat_conversations`, `chat_messages`, `evaluation_runs`
-  - Cloud RAG (`pgvector` in `extensions` schema): `document_processing_jobs`, `document_chunks`, `document_embeddings` (composite tenant-safe FKs, `ON DELETE CASCADE`)
-  - Retrieval RPC: `public.match_document_chunks(query_embedding, match_count, min_similarity, expected_model, filter_document_ids)` (`SECURITY INVOKER`, `PUBLIC`/`anon` revoked, `authenticated` granted)
-
-SQL migrations are located in `supabase/migrations/` (`001`–`004`). See [docs/SETUP.md](docs/SETUP.md) for exact migration order for fresh vs. existing projects.
-
----
-
-## Gemini API Integration & Ollama Fallback
-
-`LLM_BACKEND` controls answer generation without changing any code:
-- `auto` *(default)* — Uses **Google Gemini Free Tier** when `GEMINI_API_KEY` is configured; otherwise falls back to local **Ollama**.
-- `gemini` — Requires `GEMINI_API_KEY` and enforces a strict free-tier Flash allowlist (`gemini-3.5-flash-lite` default, `gemini-3.1-flash-lite`, `gemini-3.6-flash`, `gemini-3.8-flash`). Retired models (`gemini-2.0-flash`, `gemini-2.5-flash`) and paid flagship models are rejected explicitly.
-- `ollama` — Uses a local Ollama server (`http://localhost:11434`, default `llama3.2:3b`).
-
-Rate limits (`429` / `RESOURCE_EXHAUSTED`), invalid keys, retired models, timeouts, and network errors degrade gracefully while still showing retrieved document excerpts.
-
-> **Privacy note on Gemini Free Tier:** Prompts and retrieved document chunks sent via the Google AI Studio Free Tier may be used by Google to improve its models. Use `LLM_BACKEND=ollama` for confidential or sensitive documents.
-
----
-
-## Project Folder Structure
+## Repository Structure
 
 ```text
 document-qa-assistant/
-├── app.py                              # Main Streamlit entry point & UI
-├── supabase_client.py                  # Uncached per-user-JWT Supabase client factory
-├── requirements.txt                    # Python dependencies
-├── Dockerfile                          # Container definition (PORT-aware + healthcheck)
-├── .env.example                        # Environment variable template (placeholders only)
-├── .gitignore                          # Excludes secrets, DBs, uploads, indexes, caches
-├── .streamlit/config.toml              # Safe Streamlit theme/server config (no secrets)
-├── config/settings.py                  # Centralized environment-backed configuration
-├── components/pull_lamp/index.html     # Interactive hanging lamp theme toggle
-├── src/
-│   ├── auth/                           # Auth adapters (Supabase & SQLite) + workspaces
-│   ├── embeddings/embedding_model.py   # Shared all-MiniLM-L6-v2 wrapper (384-dim)
-│   ├── evaluation/                     # 12-question RAG benchmark & metrics
-│   ├── ingestion/                      # PDF/TXT loader (path + bytes), cleaner, splitter
-│   ├── llm/                            # Gemini Free Tier client, Ollama client, prompts
-│   ├── rag/rag_pipeline.py             # End-to-end RAG orchestrator
-│   ├── retrieval/retriever.py          # Semantic retriever (pgvector & FAISS)
-│   ├── storage/supabase_document_store.py # Private Storage + documents table adapter
-│   ├── ui/pages_info.py                # Help Center, FAQ, Legal & Support pages
-│   ├── utils/                          # File validation, SHA-256, logging
-│   └── vectorstore/                    # Supabase PgVectorStore & local FAISSVectorStore
-├── supabase/migrations/                # 001–004 incremental SQL migrations
-├── sample_data/                        # 6 starter AI/ML TXT documents
-├── tests/                              # Automated pytest suite (mocked offline tests)
-└── docs/                               # Setup, architecture, workflow & production docs
+├── web/                           # Next.js 16 (App Router) + TypeScript + Tailwind v4 app
+│   ├── .env.example               # Placeholder environment variable names only
+│   ├── src/app/                   # 18 pages, 13 API routes, and 2 auth routes
+│   ├── src/components/            # Shared UI & workspace components
+│   ├── src/lib/                   # Supabase, auth, DB errors, storage, ingestion, embeddings, LLM, eval, email, security
+│   └── tests/                     # Node unit tests, mocked integration tests, and Playwright E2E suite
+├── services/embedding_service/    # Python FastAPI 384-dim all-MiniLM-L6-v2 microservice + Dockerfile + tests
+├── app.py                         # Legacy Streamlit app (preserved intact as fallback)
+├── src/                           # Legacy Python RAG, auth, storage, LLM & evaluation modules
+├── supabase/migrations/           # Existing 001–004 SQL migrations (do NOT re-run destructively)
+├── sample_data/                   # 6 starter AI/ML TXT documents (available locally)
+├── docs/                          # Existing technical documentation
+├── tests/                         # Existing Python pytest regression suite
+├── FINAL_LOCALHOST_VERIFICATION_REPORT.md  # Latest localhost verification results
+└── FINAL_PRODUCTION_DEPLOYMENT_REPORT.md   # Latest Vercel deployment checklist & blockers
 ```
 
 ---
 
-## Quick Start (Windows PowerShell)
+## Local Development
 
-For detailed Supabase, Gemini, and Ollama configuration steps, see **[docs/SETUP.md](docs/SETUP.md)**.
+### 1. Next.js Application (`web/`)
 
-### 1. Prerequisites
-- **Python 3.11–3.14** (`py --version`)
-- **Git** (optional for cloning)
-- Optional: Free **Supabase** project + free **Google AI Studio** API key, *or* **Ollama** for 100% offline local mode.
+Requires **Node.js 20+** (tested on Node 24) and **npm**.
 
-### 2. Create & Activate a Virtual Environment
+```powershell
+cd D:\Projects\document-qa-assistant\web
+npm install
+Copy-Item .env.example .env.local
+# Fill in your real values inside .env.local (never commit it!)
+npm run dev
+```
+
+Open **http://localhost:3000**.
+
+### 2. Optional Companion Embedding Service (`services/embedding_service/`)
+
+```powershell
+cd D:\Projects\document-qa-assistant\services\embedding_service
+py -3.14 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+$env:EMBEDDING_SERVICE_SECRET = "replace-with-random-32-byte-secret"
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+Set matching `EMBEDDING_SERVICE_URL=http://127.0.0.1:8000` and `EMBEDDING_SERVICE_SECRET=...` inside `web/.env.local`.
+
+### 3. Legacy Python / Streamlit Application (Fallback)
+
 ```powershell
 cd D:\Projects\document-qa-assistant
-py -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-*(If PowerShell blocks activation, run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser` once.)*
-
-### 3. Install Dependencies
-```powershell
-python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-### 4. Configure Environment Variables
-Copy `.env.example` to `.env` and fill in placeholders (or use `.streamlit/secrets.toml`):
-```powershell
-Copy-Item .env.example .env
-```
-Minimum values:
-- **Cloud mode**: `SUPABASE_URL`, `SUPABASE_KEY` (publishable/anon key only), `GEMINI_API_KEY`
-- **Offline local mode**: leave Supabase & Gemini blank, or set `AUTH_BACKEND=sqlite`, `VECTOR_BACKEND=faiss`, `LLM_BACKEND=ollama`
-
-### 5. Run NexaDocs
-```powershell
 streamlit run app.py
 ```
-*(Or without activating a venv: `py -3.14 -m streamlit run app.py`)*
-
-Open **http://localhost:8501** in your browser.
 
 ---
 
-## Supported Formats & How to Use
+## Testing & Verification Commands
 
-- **Supported Formats**: Text-based **`.pdf`** and **`.txt`** (up to `MAX_FILE_SIZE_MB`, default `50 MB`). Scanned/image-only PDFs require OCR before upload. Binary/executable payloads and spoofed extensions are rejected automatically.
-- **Upload Documents**: Go to **Documents**, drag and drop PDF/TXT files (or click to browse), and click **Process & Index Documents**. You can also load the 6 starter AI/ML files in one click.
-- **Ask Questions**: Go to **Chat Workspace**, optionally restrict retrieval with **Filter documents**, type a question, and inspect cited sources, page numbers, similarity scores, and retrieved excerpts.
-- **Manage Knowledge Base**: Search, filter, inspect chunks, re-index without duplicates, replace files safely, or delete documents (cascading cleanly through Storage, chunks, and embeddings).
-- **Evaluate Quality**: Open **Evaluation**, adjust Top-K, and run the benchmark suite to measure Hit Rate, Keyword Coverage, Token F1, and Grounding Score.
+Run these repeatable commands from the repository root (PowerShell):
+
+```powershell
+# TypeScript strict typecheck
+web\node_modules\.bin\tsc.cmd --noEmit -p web\tsconfig.json
+
+# ESLint
+npm --prefix web run lint
+
+# Next.js Unit + Mocked Integration Tests (Node 24 native test runner)
+npm --prefix web test
+
+# Next.js Production Build
+npm --prefix web run build
+
+# FastAPI Embedding Service Unit Tests (offline / mocked model)
+py -3.14 -m pytest services/embedding_service/test_service.py -v
+
+# Playwright E2E, Security Headers & Responsive Check (start `next start` on 3125 first)
+npm --prefix web run start -- -H 127.0.0.1 -p 3125
+# In a second terminal:
+$env:NEXADOCS_TEST_URL = "http://127.0.0.1:3125"
+py -3.14 web/tests/e2e/verify_app.py
+
+# Full Legacy Python Regression Suite
+py -3.14 -m pytest -v
+
+# Hygiene check
+git diff --check
+```
 
 ---
 
-## Security & Privacy
+## Environment Variable Names
 
-- **Zero frontend service-role keys**: `supabase_client.py` explicitly rejects `sb_secret_` and `service_role` JWTs.
-- **Strict tenant isolation**: Every Supabase query and Storage call uses the authenticated user's own JWT with `FORCE ROW LEVEL SECURITY`.
-- **Safe password recovery**: Uses PKCE (`?code=`) or `?token_hash=...&type=recovery`, strips query params immediately, and never puts access/refresh tokens in URLs or logs.
-- **Upload & prompt hardening**: Magic-byte PDF checks, binary TXT rejection, path-traversal guards, SHA-256 deduplication, and `<untrusted_document_context>` prompt boundaries.
-- **Local secrets stay untracked**: `.env`, `.env.*` (except `.env.example`), `.streamlit/secrets.toml`, `*.db`, `*.faiss`, `data/users/`, and `*.log` are excluded in `.gitignore`.
-- **Account deletion note**: Full deletion of a Supabase Auth account requires a server-side Edge Function holding the `service_role` key; NexaDocs intentionally refuses to fake Auth deletion from the frontend.
+See [`web/.env.example`](web/.env.example) for the complete placeholder template. **Never commit real values.**
+
+- **Public (`NEXT_PUBLIC_*`, browser-safe):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_PRIVACY_POLICY_VERSION`
+- **Server-only LLM:** `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_MAX_OUTPUT_TOKENS`, `LLM_TEMPERATURE`
+- **Server-only Embedding Client & Service:** `EMBEDDING_SERVICE_URL`, `EMBEDDING_SERVICE_SECRET`, `EMBEDDING_MODEL_NAME`, `EMBEDDING_MAX_BATCH_SIZE`, `EMBEDDING_MAX_TEXT_CHARS`, `EMBEDDING_RATE_LIMIT_PER_MINUTE`, `EMBEDDING_BACKEND`
+- **Server-only Ingestion & Retrieval Defaults:** `MAX_FILE_SIZE_MB`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SIMILARITY_SCORE`
+- **Server-only Support Email (hidden from UI):** `SUPPORT_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS`
+
+---
+
+## Existing Supabase Configuration
+
+This application **reuses your existing Supabase project** without recreating tables or resetting data:
+- Tables: `profiles`, `documents`, `document_processing_jobs`, `document_chunks`, `document_embeddings`, `chat_conversations`, `chat_messages`, `evaluation_runs`, `support_tickets`, `policy_acceptances`
+- Private Storage bucket: `nexadocs-files`
+- RPC: `public.match_document_chunks(...)`
+- In Supabase **Authentication → URL Configuration → Redirect URLs**, add `http://localhost:3000/auth/callback` for local development and `https://<your-vercel-domain>/auth/callback` after deploying.
+
+---
+
+## Vercel Deployment Instructions
+
+1. Import this repository in **Vercel → Add New Project**.
+2. Set **Root Directory** to `web` and keep Framework Preset as **Next.js**.
+3. Configure all required variable **names** from [`web/.env.example`](web/.env.example) in **Vercel → Project Settings → Environment Variables** (never put secrets in `NEXT_PUBLIC_*`).
+4. Host `services/embedding_service/` on an approved host that provides sufficient RAM for `sentence-transformers` and set `EMBEDDING_SERVICE_URL` + `EMBEDDING_SERVICE_SECRET` in Vercel.
+5. After deploying, add the Vercel `/auth/callback` URL to Supabase Redirect URLs and run live end-to-end verification (two-user RLS isolation, PDF/TXT upload, pgvector indexing, Gemini streaming, and SMTP delivery).
 
 ---
 
 ## Troubleshooting
 
-| Issue | Solution |
-| --- | --- |
-| `GEMINI_API_KEY is not configured` | Add `GEMINI_API_KEY` to `.env` or `.streamlit/secrets.toml`, or set `LLM_BACKEND=ollama`. |
-| Gemini `429` / quota exceeded | Wait briefly and retry, or switch temporarily to `LLM_BACKEND=ollama`. |
-| `Model ... not allowed in free-tier-only mode` | Set `GEMINI_MODEL=gemini-3.5-flash-lite` (or another approved free-tier Flash model). |
-| `Cannot connect to Ollama at http://localhost:11434` | Install Ollama, start `ollama serve`, and run `ollama pull llama3.2:3b`. |
-| Supabase table/RPC missing error | Review and apply the migrations in `supabase/migrations/` (see [docs/SETUP.md](docs/SETUP.md)). |
-| `ModuleNotFoundError: No module named 'streamlit'` | Activate your `.venv` first or run via the Python interpreter where packages are installed (e.g., `py -3.14 -m streamlit run app.py`). |
-| Scanned PDF says no extractable text | Use a text-based PDF or run OCR before uploading. |
+- **Protected routes redirect to `/login?error=env_missing`**: Ensure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are configured in `web/.env.local` (or Vercel) using the **public/publishable** key, never `service_role` or `sb_secret_`.
+- **Embedding service returns 503 or times out**: Confirm `EMBEDDING_SERVICE_URL` and `EMBEDDING_SERVICE_SECRET` match between `web/` and `services/embedding_service/`, and allow cold-start time if hosted on a sleeping free-tier instance.
+- **Sample corpus button is hidden on Vercel**: `sample_data/` sits outside the `web/` Root Directory; upload PDF/TXT files directly instead.
+- **Gemini errors**: Confirm `GEMINI_API_KEY` is valid and `GEMINI_MODEL` is in the free-tier Flash allowlist (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.6-flash`, `gemini-3.8-flash`).
 
 ---
 
-## Running Tests
+## Security & Privacy Considerations
 
-All automated unit tests run offline using mocked Supabase/Gemini clients (zero paid API calls):
-
-```powershell
-pytest -v
-```
-
----
-
-## Deployment Preparation
-
-- The repository includes a `PORT`-aware [Dockerfile](Dockerfile) with a `/_stcore/health` check and safe [.streamlit/config.toml](.streamlit/config.toml).
-- For **free cloud deployment** (e.g., Streamlit Community Cloud):
-  - Set `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_STORAGE_BUCKET=nexadocs-files`, `GEMINI_API_KEY`, `LLM_BACKEND=gemini`, `VECTOR_BACKEND=pgvector`, `APP_BASE_URL=<your-deployed-url>` in platform secrets.
-  - Note: `sentence-transformers` + PyTorch can exceed free 1 GB RAM limits on some hosts; offloading embeddings to a remote TEI/API endpoint is recommended before scaling publicly.
-  - Add your deployed URL to Supabase **Authentication → URL Configuration → Redirect URLs**.
-- See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) and [docs/SECURITY_AND_ARCHITECTURE.md](docs/SECURITY_AND_ARCHITECTURE.md) for production checklists.
-
----
-
-## Future Improvements
-
-- Remote/serverless embedding generation endpoint (remove PyTorch memory footprint from Streamlit host).
-- Server-side Supabase Edge Function for one-click permanent Auth account deletion.
-- Background ingestion worker / queue for very large multi-hundred-page PDFs.
-- OCR support for scanned/image-only PDFs and DOCX/Markdown formats.
-- Hybrid lexical + semantic search (BM25 / Postgres `tsvector` + `pgvector` RRF).
-- Per-user rate limiting and usage quotas for multi-tenant public deployments.
-
----
-
-## Contributing
-
-1. Fork the repository and create a feature branch (`git checkout -b feat/your-feature`).
-2. Never commit `.env`, `.streamlit/secrets.toml`, uploaded documents, or local database files.
-3. Keep tests offline-safe (mock external APIs; no paid calls in CI) and run `pytest -v`.
-4. Open a clear pull request describing what changed and how it was tested.
+- **No frontend secret exposure**: `GEMINI_API_KEY`, SMTP credentials, `EMBEDDING_SERVICE_SECRET`, and privileged keys remain strictly server-only.
+- **Strict key guard**: `getPublicSupabaseConfig()` refuses to initialize if a `service_role` JWT or `sb_secret_` key is mistakenly passed.
+- **CSRF & rate limiting**: State-changing routes verify same-origin (`verifySameOrigin`) and apply per-instance sliding-window rate limits (note: on multi-instance serverless deployments, pair with Redis/Upstash for global distributed limits).
+- **RLS enforced everywhere**: Every database query, vector RPC, and Storage operation uses the authenticated user's JWT session cookies.
+- **Safe RAG prompts**: Retrieved passages are enclosed inside `<untrusted_document_context>` delimiters.
+- **Redacted logs**: PostgreSQL error helpers redact JWTs, Bearer tokens, API keys, passwords, and emails.
 
 ---
 
