@@ -1,6 +1,6 @@
 # NexaDocs — Production Setup & Deployment Guide
 
-> **Architecture note:** NexaDocs supports **Supabase Auth + private Storage (`nexadocs-files`) + PostgreSQL `pgvector` + Google Gemini API (Free Tier)** as well as local fallback (**SQLite + FAISS + Ollama**). See [SETUP.md](SETUP.md) for step-by-step local setup and [architecture.md](architecture.md) for the full diagram.
+> **Architecture note:** NexaDocs supports **Supabase Auth + private Storage (`nexadocs-files`) + PostgreSQL `pgvector` + Google Gemini API (Free Tier)** as well as local fallback (**SQLite + FAISS + Ollama**). See [SETUP.md](SETUP.md) for step-by-step local setup and [LEGACY_STREAMLIT_ARCHITECTURE.md](LEGACY_STREAMLIT_ARCHITECTURE.md) for the full diagram.
 
 ---
 

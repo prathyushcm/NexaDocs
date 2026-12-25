@@ -2,222 +2,233 @@
 
 > **Your documents. Your knowledge. Intelligently connected.**
 
-A multi-user **Document Question Answering (RAG) Workspace** built with **Next.js (App Router), React, TypeScript, Tailwind CSS**, and **Vercel**, reusing the existing **Supabase (Auth, PostgreSQL, `pgvector`, private Storage)** project and **Google Gemini API (Free Tier)**, paired with a configurable Python FastAPI microservice for 384-dimensional `all-MiniLM-L6-v2` embeddings.
+A multi-user **Document Question Answering (RAG) Workspace** deployed on **Vercel** using **Next.js (App Router)** for the frontend and a **Vercel Python FastAPI + ONNX Runtime FP32** microservice for 384-dimensional `all-MiniLM-L6-v2` embeddings — backed by **Supabase (Auth, PostgreSQL, `pgvector`, private Storage)** and **Google Gemini API (Free Tier)**.
 
-> **Pre-Launch Status:** Local application code, unit tests, mocked integration tests, build, security checks, and browser E2E checks are implemented inside [`web/`](web/) and [`services/embedding_service/`](services/embedding_service/). See [`FINAL_LOCALHOST_VERIFICATION_REPORT.md`](FINAL_LOCALHOST_VERIFICATION_REPORT.md) and [`FINAL_PRODUCTION_DEPLOYMENT_REPORT.md`](FINAL_PRODUCTION_DEPLOYMENT_REPORT.md) for the latest verification results, remaining prerequisites, and deployment blockers. The original Python/Streamlit application remains intact in the repository root as a fallback.
+- **Production Frontend:** [https://rag-nexadocs.vercel.app/](https://rag-nexadocs.vercel.app/)
+- **Embedding API Service:** `https://nexa-docs-seven.vercel.app/` *(server-to-server Bearer-authenticated endpoint; public `GET /health` only)*
+- **GitHub Repository:** [https://github.com/prathyushcm/NexaDocs](https://github.com/prathyushcm/NexaDocs)
+- **License:** [MIT](LICENSE)
 
----
-
-## Project Overview
-
-Working across long PDFs, manuals, research papers, and notes with basic keyword search makes finding accurate answers slow, while ungrounded chatbots can invent facts. **NexaDocs** indexes each user's private PDF and TXT documents as 384-dimensional semantic vectors in Supabase PostgreSQL (`pgvector`), retrieves the most relevant passages strictly scoped to the authenticated user via Row Level Security (`FORCE ROW LEVEL SECURITY`), and generates source-cited answers with document names, page numbers, similarity scores, and expandable excerpts.
-
----
-
-## Features
-
-- **Supabase Authentication & Sessions** — Registration, email confirmation (`/auth/callback`), sign in, token refresh (`src/proxy.ts`), CSRF-safe POST sign out (`/auth/signout`), and password recovery using HTTP-only cookie sessions (`@supabase/ssr`).
-- **Strict Multi-User Isolation** — Per-user JWT scoping across PostgreSQL tables, `match_document_chunks` RPC, and private Storage paths (`<user_id>/<unique_filename>`).
-- **Document Upload & Vault** — Drag-and-drop PDF/TXT upload (up to 50 MB via direct signed upload URLs), extension and magic-byte validation, SHA-256 deduplication, cancellation cleanup, safe re-indexing with backup/restore on transient DB errors, and processing stage tracking (`document_processing_jobs`).
-- **RAG Pipeline & Citations** — Text extraction (`unpdf` + UTF-8/Latin-1 TXT), NFKC cleaning, overlapping chunking (`650` chars / `120` overlap default), 384-dim cosine similarity search (`pgvector`), `<untrusted_document_context>` prompt framing, and Google Gemini Free Tier NDJSON streaming responses with Stop/Abort support.
-- **Chat Conversations & History** — Persistent multi-turn workspace backed by `chat_conversations` and `chat_messages`, document filtering, New Chat, and conversation deletion.
-- **Knowledge Base & Evaluation** — Search, filter, chunk preview, 12-question evaluation benchmark (Hit Rate, Keyword Coverage, Token F1, Grounding Score), JSON export, and saved `evaluation_runs`.
-- **Support, Legal & Themes** — Contact & Support tickets (`support_tickets` minimal returning, honeypot, rate limiting, and server-side SMTP delivery with the recipient address hidden from UI), Help Center, FAQ, versioned Privacy Policy, Terms of Service, Data Deletion lifecycle page, and Dark/Light luxury gold theme.
-- **Honest Limitations** — Self-service full Supabase Auth account deletion is **not implemented** (requires an approved privileged server-side endpoint holding `service_role`).
+> **Verification Transparency:** Local build, unit/mocked integration tests, ONNX parity benchmarks, and public live health/auth checks (`GET /health` `200`, unauthenticated `POST /embed` `401`) have been directly verified. Authenticated live ONNX inference on Vercel was reported passing by the deployment owner. Full end-to-end live production smoke tests on `https://rag-nexadocs.vercel.app/` (multi-account RLS, live Gemini chat, citations, and evaluation against production Supabase) remain recommended post-release checks. See [docs/TESTING.md](docs/TESTING.md).
 
 ---
 
-## Technology Stack
+## Documentation Index
 
-| Layer | Next.js Application (`web/` — Vercel) | Legacy Fallback (Repository Root) |
-| --- | --- | --- |
-| **Frontend** | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS v4 | Python + Streamlit (`app.py`) |
-| **Backend / API** | Next.js Route Handlers (Node.js runtime) | Python modules (`src/`) |
-| **Authentication** | Supabase Auth (`@supabase/ssr` cookie sessions) | Supabase Auth / SQLite `scrypt` fallback |
-| **Database & Vectors** | Existing Supabase PostgreSQL + `pgvector` (384-dim) | Supabase `pgvector` / local `faiss-cpu` |
-| **File Storage** | Existing private Supabase Storage bucket (`nexadocs-files`) | Supabase Storage / local per-user folders |
-| **Embeddings** | `services/embedding_service/` (FastAPI, `all-MiniLM-L6-v2`, 384-dim) | `sentence-transformers` (PyTorch, local) |
-| **LLM Inference** | Google Gemini API (Free Tier Flash allowlist, server-side) | Google Gemini Free Tier / local Ollama |
-| **Hosting** | Vercel (Root Directory: `web`) + external free-tier host for embeddings | Local Python runtime |
+| Guide | Purpose |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Two-project Vercel architecture, RAG workflow, and legacy fallback |
+| [docs/FEATURES.md](docs/FEATURES.md) | Implemented features and honest current limitations |
+| [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) | Repository directory layout and key entrypoints |
+| [docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md) | Windows PowerShell setup for frontend, embedding API, and Streamlit fallback |
+| [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) | Every env var name across `web/`, `services/embedding_service/`, and root fallback |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Two-project Vercel-only deployment guide and Supabase Redirect URLs |
+| [docs/EMBEDDING_SERVICE.md](docs/EMBEDDING_SERVICE.md) | FastAPI `/health` & `/embed` contract, ONNX FP32 vs PyTorch, SHA-256 cache |
+| [docs/DATABASE_AND_SUPABASE.md](docs/DATABASE_AND_SUPABASE.md) | Tables, `001`–`004` migrations, `pgvector`, RPC, RLS, and Storage bucket |
+| [docs/SECURITY.md](docs/SECURITY.md) | Auth, CSRF, RLS, upload validation, prompt framing, and privacy notes |
+| [docs/TESTING.md](docs/TESTING.md) | Commands and verified local vs live test status |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Known issues and exact verified fixes |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Release and migration history |
+| [docs/FINAL_GITHUB_RELEASE_REPORT.md](docs/FINAL_GITHUB_RELEASE_REPORT.md) | Final release audit, cleanup, checks, and limitations |
+
+Historical snapshots are archived in `docs/reports/` (`LOCALHOST_VERIFICATION_REPORT.md`, `ONNX_BENCHMARK_REPORT.md`, `VERCEL_DEPLOYMENT_REPORT.md`). Legacy Streamlit reference docs remain preserved in `docs/` (`SETUP.md`, `installation.md`, `PRODUCTION_SETUP.md`, `SECURITY_AND_ARCHITECTURE.md`, `LEGACY_STREAMLIT_ARCHITECTURE.md`, `workflow.md`, `evaluation_report.md`, `project_report.md`).
 
 ---
 
 ## Architecture Overview
 
-```text
-Browser (Next.js App Router, React, TypeScript, Tailwind CSS)
-  ├── Public pages: /, /login, /signup, /forgot-password, /reset-password,
-  │                 /about, /help, /faq, /privacy, /terms, /data-deletion, /contact
-  ├── Protected pages: /dashboard, /documents, /chat, /knowledge-base, /evaluation, /settings
-  │     └── Enforced by src/proxy.ts + server-side requirePageUser() (supabase.auth.getUser())
-  └── Direct signed upload URLs for PDF/TXT files (up to 50 MB)
-        └── Private Supabase Storage: nexadocs-files/<user_id>/<unique_filename>
+NexaDocs runs as **two independently deployed Vercel projects** built from the same `main` branch, sharing an existing Supabase project and Google Gemini Free Tier API:
 
-Next.js Route Handlers (Node.js runtime — server-only secrets)
-  ├── Same-origin CSRF check + per-instance sliding-window rate limiting
-  ├── Document extraction, cleaning, chunking -> document_chunks / document_processing_jobs
-  ├── HTTP client -> services/embedding_service/ (Bearer auth, 384-dim all-MiniLM-L6-v2)
-  ├── Semantic retrieval -> public.match_document_chunks() RPC (user JWT / RLS enforced)
-  ├── Google Gemini Free Tier streaming -> chat_messages
-  └── Support ticket insert (minimal returning) + nodemailer SMTP (hidden recipient)
+```mermaid
+flowchart TB
+    Browser["Browser / User\n(https://rag-nexadocs.vercel.app)"]
+    Web["Project A: Next.js 16 (web/)\nApp Router + API Route Handlers"]
+    Emb["Project B: FastAPI + ONNX FP32\n(services/embedding_service/)"]
+    SBAuth["Supabase Auth\n(HTTP-only SSR Cookies)"]
+    SBStorage[("Supabase Private Storage\nnexadocs-files")]
+    SBDB[("Supabase PostgreSQL + pgvector\nvector(384) + FORCE RLS")]
+    Gemini["Google Gemini API\n(Free Tier Flash Allowlist)"]
+    SMTP["Optional SMTP Server\n(Hidden Support Recipient)"]
+
+    Browser -->|"HTTPS"| Web
+    Browser -->|"Signed Upload URL\n(PDF/TXT <= 50 MB)"| SBStorage
+    Web -->|"Session / JWT"| SBAuth
+    Web -->|"Bearer Token HTTPS\n/embed (384-dim L2)"| Emb
+    Web -->|"User JWT + RLS\nmatch_document_chunks()"| SBDB
+    Web -->|"Signed Download"| SBStorage
+    Web -->|"Server-only NDJSON Stream"| Gemini
+    Web -->|"Server-only Support Mail"| SMTP
 ```
 
-> **Embedding Compatibility Note:** The live database enforces `extensions.vector(384)` with `all-MiniLM-L6-v2` (`CHECK (embedding_dim = 384)`). PyTorch + `sentence-transformers` exceeds Vercel serverless bundle limits, and Hugging Face's Inference Providers router no longer provides free monthly credits (`$0.00` / HTTP 402). The companion microservice in [`services/embedding_service/`](services/embedding_service/) serves exact L2-normalized 384-dim vectors and must be hosted separately on a compatible host (see [`services/embedding_service/README.md`](services/embedding_service/README.md)).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete indexing and query sequence diagrams.
 
 ---
 
-## Repository Structure
+## Main Features
+
+- **Authentication & Sessions** — Sign up, email confirmation, sign in, password recovery (`/auth/callback` supporting PKCE and `token_hash`), CSRF-safe sign out (`/auth/signout`), and protected workspace routes via `@supabase/ssr`.
+- **Private Document Vault** — Drag-and-drop PDF/TXT upload (up to `50 MB` via direct signed URLs), extension + magic-byte checks, SHA-256 deduplication, processing job tracking, safe re-indexing, downloads, and deletion.
+- **Grounded RAG Chat & Citations** — Multi-turn workspace (`chat_conversations`, `chat_messages`), document filtering, `<untrusted_document_context>` prompt framing, bounded conversation history (last 6 messages), NDJSON Gemini streaming with Stop/Abort support, and expandable source citations with page numbers and similarity scores.
+- **Knowledge Base & Evaluation** — Document/chunk inspection plus an evaluation dashboard (12-question benchmark, custom Q&A mode, `Precision` / `Recall` / `F1-Score` / `Accuracy` / 2×2 Confusion Matrix where ground truth applies, JSON export, and `evaluation_runs` history).
+- **Settings, Help & Legal** — 5-tab Settings (`Profile`, `Preferences`, `Security`, `Legal and Policies`, non-executing `Account Deletion` notice), Help Center, FAQ, Privacy Policy, Terms of Service, Data Deletion info, and Contact & Support (`support_tickets` + optional server-side SMTP with recipient hidden from UI).
+- **Legacy Streamlit Fallback** — Original root Python/Streamlit workspace (`app.py`, `src/`) preserved intact for local/offline fallback (SQLite, FAISS, Ollama).
+
+See [docs/FEATURES.md](docs/FEATURES.md) for details and current limitations (including that self-service full Supabase Auth account deletion is intentionally not executed from client/frontend code).
+
+---
+
+## Technology Stack
+
+| Layer | Production (`web/` & `services/embedding_service/`) | Legacy Fallback (Root) |
+| --- | --- | --- |
+| **Frontend** | Next.js `16.5.3` (App Router), React `19.3.1`, TypeScript `5`, Tailwind CSS `4.3.3` | Python + Streamlit (`app.py`) |
+| **Backend / API** | Next.js Route Handlers (`14` API + `2` auth routes, `zod ^4.6.7`) | Python (`src/`) |
+| **Embeddings** | FastAPI + ONNX Runtime FP32 (`all-MiniLM-L6-v2`, `384`-dim, L2-normalized) | `sentence-transformers` (PyTorch CPU) |
+| **Vector Store** | Supabase PostgreSQL + `pgvector` (`extensions.vector(384)`, HNSW cosine) | Supabase `pgvector` / local `faiss-cpu` |
+| **Auth & Storage** | Supabase Auth (`@supabase/ssr ^0.12.7`) + private bucket `nexadocs-files` | Supabase Auth / SQLite `scrypt` |
+| **LLM** | Google Gemini API (`@google/genai ^3.12.0`, Free Tier Flash allowlist) | Gemini Free Tier / local Ollama |
+| **Email** | `nodemailer ^11.1.0` (optional SMTP) | Python `smtplib` |
+| **Hosting** | Two Vercel projects (`web` + `services/embedding_service`, Hobby Fluid Compute) | Local Python |
+
+---
+
+## RAG Workflow Summary
+
+1. **Ingestion:** PDF (`unpdf`) or TXT (UTF-8 / Latin-1) → NFKC text cleaning → overlapping chunking (`650` chars, `120` overlap default) → `document_chunks`.
+2. **Embedding:** Next.js server calls Project B (`POST /embed`, batches up to `32` chunks) → ONNX Runtime FP32 micro-batches of `8` → L2-normalized `384`-dim vectors → `document_embeddings`.
+3. **Retrieval:** User question is embedded with the same `all-MiniLM-L6-v2` model → `public.match_document_chunks()` RPC executes cosine search strictly scoped to `auth.uid()` under `FORCE ROW LEVEL SECURITY`.
+4. **Generation:** Top-K chunks are wrapped in `<untrusted_document_context>` with up to `6` prior owned messages → Google Gemini streams a grounded, cited response over NDJSON → saved to `chat_messages`.
+
+---
+
+## Embedding Service Overview
+
+Project B (`services/embedding_service/`) serves `sentence-transformers/all-MiniLM-L6-v2` using **official ONNX FP32 weights** on Vercel Python `3.12`:
+
+- Exact `1.000000` cosine parity (`max_abs_diff = 0.000000`) against PyTorch reference vectors in local Windows benchmarks — zero database migration or re-indexing required.
+- No PyTorch / `sentence-transformers` / CUDA installed on Vercel (`pyproject.toml` isolates PyTorch in `[project.optional-dependencies].pytorch`).
+- Weights (`onnx/model.onnx` `90,405,214` B + `tokenizer.json` `466,247` B) are never committed to Git; downloaded once per cold container into writable `/tmp/nexadocs_onnx` with SHA-256 verification and reused from memory across warm requests.
+- Every `POST /embed` request requires `Authorization: Bearer <EMBEDDING_SERVICE_SECRET>`.
+
+Full contract and benchmarks: [docs/EMBEDDING_SERVICE.md](docs/EMBEDDING_SERVICE.md).
+
+---
+
+## Project Directory Structure
 
 ```text
 document-qa-assistant/
-├── web/                           # Next.js 16 (App Router) + TypeScript + Tailwind v4 app
-│   ├── .env.example               # Placeholder environment variable names only
-│   ├── src/app/                   # 18 pages, 13 API routes, and 2 auth routes
-│   ├── src/components/            # Shared UI & workspace components
-│   ├── src/lib/                   # Supabase, auth, DB errors, storage, ingestion, embeddings, LLM, eval, email, security
-│   └── tests/                     # Node unit tests, mocked integration tests, and Playwright E2E suite
-├── services/embedding_service/    # Python FastAPI 384-dim all-MiniLM-L6-v2 microservice + Dockerfile + tests
-├── app.py                         # Legacy Streamlit app (preserved intact as fallback)
+├── web/                           # Vercel Project A — Next.js 16 App Router frontend & API routes
+├── services/embedding_service/    # Vercel Project B — FastAPI + ONNX FP32 embedding API
+├── app.py                         # Legacy Streamlit fallback UI
 ├── src/                           # Legacy Python RAG, auth, storage, LLM & evaluation modules
-├── supabase/migrations/           # Existing 001–004 SQL migrations (do NOT re-run destructively)
-├── sample_data/                   # 6 starter AI/ML TXT documents (available locally)
-├── docs/                          # Existing technical documentation
-├── tests/                         # Existing Python pytest regression suite
-├── FINAL_LOCALHOST_VERIFICATION_REPORT.md  # Latest localhost verification results
-└── FINAL_PRODUCTION_DEPLOYMENT_REPORT.md   # Latest Vercel deployment checklist & blockers
+├── supabase/migrations/           # SQL migrations 001–004 (do NOT re-run destructively)
+├── sample_data/                   # 6 starter AI/ML TXT documents
+├── docs/                          # Current documentation + reports/ archive + legacy guides
+├── tests/                         # Python pytest regression suite
+├── .env.example                   # Root legacy Streamlit env template (placeholders only)
+├── requirements.txt               # Root legacy Streamlit dependencies
+└── LICENSE                        # MIT License
 ```
+
+Full tree: [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md).
 
 ---
 
-## Local Development
+## Quick Start (Local Development)
 
-### 1. Next.js Application (`web/`)
-
-Requires **Node.js 20+** (tested on Node 24) and **npm**.
+Requires **Node.js `20+`**, **npm**, and **Python `3.12`–`3.14`**. Full walkthrough: [docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md).
 
 ```powershell
+# 1. Start the Next.js frontend (Project A)
 cd D:\Projects\document-qa-assistant\web
-npm install
+npm ci
 Copy-Item .env.example .env.local
-# Fill in your real values inside .env.local (never commit it!)
+# Edit .env.local with your Supabase, Gemini, and embedding values (never commit it)
 npm run dev
-```
 
-Open **http://localhost:3000**.
-
-### 2. Optional Companion Embedding Service (`services/embedding_service/`)
-
-```powershell
+# 2. Optional: start the local embedding API (Project B) in another terminal
 cd D:\Projects\document-qa-assistant\services\embedding_service
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements-onnx.txt
-# (Optional local PyTorch fallback: pip install -r requirements-pytorch.txt)
+$env:EMBEDDING_BACKEND = "onnxruntime"
 $env:EMBEDDING_SERVICE_SECRET = "replace-with-random-32-byte-secret"
-uvicorn main:app --host 127.0.0.1 --port 8000
+uvicorn main:app --host 127.0.0.1 --port 8001
 ```
 
-Set matching `EMBEDDING_SERVICE_URL=http://127.0.0.1:8000` and `EMBEDDING_SERVICE_SECRET=...` inside `web/.env.local`.
-
-### 3. Legacy Python / Streamlit Application (Fallback)
-
-```powershell
-cd D:\Projects\document-qa-assistant
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-streamlit run app.py
-```
+For full variable descriptions (placeholders only), see [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md).
 
 ---
 
-## Testing & Verification Commands
+## Deployment (Vercel Only)
 
-Run these repeatable commands from the repository root (PowerShell):
+1. **Project B (`services/embedding_service`):** Root Directory `services/embedding_service`, native Vercel Python `3.12` (`pyproject.toml` + `vercel.json`), set `EMBEDDING_BACKEND=onnxruntime` and `EMBEDDING_SERVICE_SECRET`.
+2. **Project A (`web`):** Root Directory `web`, Next.js preset (`web/vercel.json`), set `NEXT_PUBLIC_APP_URL`, Supabase public vars, `EMBEDDING_SERVICE_URL=https://<project-b-domain>`, matching `EMBEDDING_SERVICE_SECRET`, and free-tier `GEMINI_API_KEY`.
+3. **Supabase Auth:** Add `https://rag-nexadocs.vercel.app/auth/callback` to **Authentication → URL Configuration → Redirect URLs** (keep `http://localhost:3000/auth/callback` for local development).
+
+Full guide: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+---
+
+## Testing
 
 ```powershell
-# TypeScript strict typecheck
+# Frontend typecheck, lint, unit/mocked integration tests, and build
 web\node_modules\.bin\tsc.cmd --noEmit -p web\tsconfig.json
-
-# ESLint
 npm --prefix web run lint
-
-# Next.js Unit + Mocked Integration Tests (Node 24 native test runner)
 npm --prefix web test
-
-# Next.js Production Build
 npm --prefix web run build
 
-# FastAPI Embedding Service Unit Tests (offline / mocked model)
+# Embedding service tests (10 tests incl. ONNX/PyTorch parity if local weights exist)
 py -3.14 -m pytest services/embedding_service/test_service.py -v
 
-# Playwright E2E, Security Headers & Responsive Check (start `next start` on 3125 first)
-npm --prefix web run start -- -H 127.0.0.1 -p 3125
-# In a second terminal:
-$env:NEXADOCS_TEST_URL = "http://127.0.0.1:3125"
-py -3.14 web/tests/e2e/verify_app.py
-
-# Full Legacy Python Regression Suite
+# Full Python fallback regression suite
 py -3.14 -m pytest -v
-
-# Hygiene check
-git diff --check
 ```
 
----
-
-## Environment Variable Names
-
-See [`web/.env.example`](web/.env.example) for the complete placeholder template. **Never commit real values.**
-
-- **Public (`NEXT_PUBLIC_*`, browser-safe):** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_PRIVACY_POLICY_VERSION`
-- **Server-only LLM:** `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_MAX_OUTPUT_TOKENS`, `LLM_TEMPERATURE`
-- **Server-only Embedding Client & Service:** `EMBEDDING_SERVICE_URL`, `EMBEDDING_SERVICE_SECRET`, `EMBEDDING_MODEL_NAME`, `EMBEDDING_MAX_BATCH_SIZE`, `EMBEDDING_MAX_TEXT_CHARS`, `EMBEDDING_RATE_LIMIT_PER_MINUTE`, `EMBEDDING_BACKEND`
-- **Server-only Ingestion & Retrieval Defaults:** `MAX_FILE_SIZE_MB`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `TOP_K`, `MIN_SIMILARITY_SCORE`
-- **Server-only Support Email (hidden from UI):** `SUPPORT_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS`
+Latest recorded outcomes and known Windows FAISS collection note: [docs/TESTING.md](docs/TESTING.md).
 
 ---
 
-## Existing Supabase Configuration
+## Security & Privacy Highlights
 
-This application **reuses your existing Supabase project** without recreating tables or resetting data:
-- Tables: `profiles`, `documents`, `document_processing_jobs`, `document_chunks`, `document_embeddings`, `chat_conversations`, `chat_messages`, `evaluation_runs`, `support_tickets`, `policy_acceptances`
-- Private Storage bucket: `nexadocs-files`
-- RPC: `public.match_document_chunks(...)`
-- In Supabase **Authentication → URL Configuration → Redirect URLs**, add `http://localhost:3000/auth/callback` for local development and `https://<your-vercel-domain>/auth/callback` after deploying.
+- **Per-user isolation:** User JWTs + `FORCE ROW LEVEL SECURITY` on all user-owned Supabase tables and `match_document_chunks()`; private Storage bucket `nexadocs-files`.
+- **No service-role key in frontend:** `getPublicSupabaseConfig()` actively refuses `service_role` / `sb_secret_` keys.
+- **CSRF & security headers:** `verifySameOrigin()` on mutation routes plus `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`.
+- **LLM & upload hygiene:** `<untrusted_document_context>` prompt framing, PDF magic-byte checks, SHA-256 deduplication, and hidden support email recipient.
+- **No secrets in Git:** `.env`, `.env.local`, `.streamlit/secrets.toml`, `*.onnx`, `model_cache/`, `data/`, and private backups are ignored.
+
+Details: [docs/SECURITY.md](docs/SECURITY.md).
 
 ---
 
-## Vercel Deployment Instructions
+## Limitations & Known Constraints
 
-1. Import this repository in **Vercel → Add New Project**.
-2. Set **Root Directory** to `web` and keep Framework Preset as **Next.js**.
-3. Configure all required variable **names** from [`web/.env.example`](web/.env.example) in **Vercel → Project Settings → Environment Variables** (never put secrets in `NEXT_PUBLIC_*`).
-4. Host `services/embedding_service/` on an approved host that provides sufficient RAM for `sentence-transformers` and set `EMBEDDING_SERVICE_URL` + `EMBEDDING_SERVICE_SECRET` in Vercel.
-5. After deploying, add the Vercel `/auth/callback` URL to Supabase Redirect URLs and run live end-to-end verification (two-user RLS isolation, PDF/TXT upload, pgvector indexing, Gemini streaming, and SMTP delivery).
+- **Self-service Auth account deletion** is intentionally unimplemented in frontend/user-JWT routes (requires an approved privileged server endpoint holding `service_role`).
+- **Gemini Free Tier** applies provider rate/quota limits and Google's free-tier data policy — do not upload confidential/regulated data when using a free-tier key.
+- **Ephemeral `/tmp` cache** on Vercel Python (`500 MB`) resets on cold containers; first cold `/embed` downloads and SHA-256-verifies `86.7 MB` of weights once per instance.
+- **In-memory rate limiting** in both Next.js and FastAPI is per serverless instance (not globally distributed across regions/instances).
+- **Localhost Streamlit fallback** (`app.py`, `src/`) uses local FAISS/Ollama/SQLite only when Supabase/Gemini are disabled or forced offline.
 
 ---
 
 ## Troubleshooting
 
-- **Protected routes redirect to `/login?error=env_missing`**: Ensure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are configured in `web/.env.local` (or Vercel) using the **public/publishable** key, never `service_role` or `sb_secret_`.
-- **Embedding service returns 503 or times out**: Confirm `EMBEDDING_SERVICE_URL` and `EMBEDDING_SERVICE_SECRET` match between `web/` and `services/embedding_service/`, and allow cold-start time if hosted on a sleeping free-tier instance.
-- **Sample corpus button is hidden on Vercel**: `sample_data/` sits outside the `web/` Root Directory; upload PDF/TXT files directly instead.
-- **Gemini errors**: Confirm `GEMINI_API_KEY` is valid and `GEMINI_MODEL` is in the free-tier Flash allowlist (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.6-flash`, `gemini-3.8-flash`).
+See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for verified fixes covering Vercel Python installs, `GEMINI_MODEL` allowlist errors, port conflicts, Supabase callback URLs, and Windows `faiss/swigfaiss.py` collection collisions.
 
 ---
 
-## Security & Privacy Considerations
+## Contributing
 
-- **No frontend secret exposure**: `GEMINI_API_KEY`, SMTP credentials, `EMBEDDING_SERVICE_SECRET`, and privileged keys remain strictly server-only.
-- **Strict key guard**: `getPublicSupabaseConfig()` refuses to initialize if a `service_role` JWT or `sb_secret_` key is mistakenly passed.
-- **CSRF & rate limiting**: State-changing routes verify same-origin (`verifySameOrigin`) and apply per-instance sliding-window rate limits (note: on multi-instance serverless deployments, pair with Redis/Upstash for global distributed limits).
-- **RLS enforced everywhere**: Every database query, vector RPC, and Storage operation uses the authenticated user's JWT session cookies.
-- **Safe RAG prompts**: Retrieved passages are enclosed inside `<untrusted_document_context>` delimiters.
-- **Redacted logs**: PostgreSQL error helpers redact JWTs, Bearer tokens, API keys, passwords, and emails.
+1. Fork the repository and create a feature branch from `main`.
+2. Never commit `.env*` (except `.env.example`), API keys, model weights (`*.onnx`), databases, or personal documents.
+3. Run the relevant checks from [docs/TESTING.md](docs/TESTING.md) before opening a pull request.
+4. Keep changes minimal, preserve multi-user RLS isolation, and avoid altering `vector(384)` dimensionality without a coordinated migration plan.
 
 ---
 
 ## License
 
 This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+Copyright (c) 2026 NexaDocs Contributors.
