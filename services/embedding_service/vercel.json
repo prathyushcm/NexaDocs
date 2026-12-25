@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "main.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{tests/**,test_service.py,run_local.py,Dockerfile,.dockerignore,README.md,requirements-onnx.txt,requirements-pytorch.txt,__pycache__/**,*.onnx,model_cache/**,.env,.env.*}"
+    }
+  }
+}

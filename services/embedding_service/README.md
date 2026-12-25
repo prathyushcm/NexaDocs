@@ -1,44 +1,45 @@
-# NexaDocs 384-dim Embedding Service (FastAPI)
+# NexaDocs 384-dim Embedding Service (FastAPI + Vercel Python)
 
-Lightweight Python microservice serving **`sentence-transformers/all-MiniLM-L6-v2` (384-dim, L2-normalized)** vectors compatible with NexaDocs' existing Supabase `pgvector` schema (`document_embeddings` and `public.match_document_chunks`).
+Lightweight FastAPI microservice serving **`sentence-transformers/all-MiniLM-L6-v2` (384-dim, L2-normalized)** vectors compatible with NexaDocs' existing Supabase `pgvector` schema (`document_embeddings` and `public.match_document_chunks`).
+
+## Two-Project Vercel Architecture (Vercel Only)
+
+Deploy this directory as **Project B** alongside `web/` (**Project A**) from the same GitHub repository (`prathyushcm/NexaDocs`, branch `main`):
+
+- **Root Directory:** `services/embedding_service`
+- **Runtime:** Native Vercel Python (`3.12` via `.python-version`)
+- **Entrypoint:** `main:app` (`[tool.vercel]` in `pyproject.toml`)
+- **Dependencies:** `pyproject.toml` installs **ONNX Runtime FP32 only** (zero PyTorch / `sentence-transformers` / CUDA; `requirements.txt` was replaced by `pyproject.toml`, `requirements-onnx.txt`, and `requirements-pytorch.txt` to eliminate ambiguous installs)
+- **Model Cache:** Downloaded once per cold container into writable `/tmp/nexadocs_onnx` (`500 MB` ephemeral `/tmp` limit; `86.7 MB` used) with SHA-256 verification and held in module memory across warm invocations
+- **Exclusions:** `.vercelignore` and `vercel.json` exclude tests, Docker-only files, `run_local.py`, `README.md`, and `requirements-*.txt`
+
+### Vercel Environment Variables (Names Only)
+- `EMBEDDING_BACKEND=onnxruntime` *(also auto-selected when `VERCEL=1`)*
+- `EMBEDDING_SERVICE_SECRET` *(same random 32-byte secret configured in Project A / `web/`)*
+- Optional overrides: `EMBEDDING_MODEL_CACHE_DIR=/tmp/nexadocs_onnx`, `EMBEDDING_MICRO_BATCH_SIZE=8`, `EMBEDDING_ORT_ENABLE_ARENA=false`, `EMBEDDING_INTRA_OP_THREADS=1`, `EMBEDDING_INTER_OP_THREADS=1`, `EMBEDDING_PRELOAD=false`
 
 ## Supported Backends (`EMBEDDING_BACKEND`)
 
-| Backend | Dependencies | Model File | Default | Typical Memory (Windows Local) | Cosine Parity vs PyTorch |
+| Backend | Dependencies | Model File | Default | Memory (Windows Local) | Cosine Parity vs PyTorch |
 | --- | --- | --- | --- | --- | --- |
-| `sentence_transformers` | `requirements.txt` (PyTorch CPU) | `model.safetensors` | **Yes (local fallback)** | `~1,213–1,320 MB` private | `1.000000` (reference) |
-| `onnxruntime` | `requirements-onnx.txt` (**no PyTorch**) | Official `onnx/model.onnx` FP32 | Docker default (`ARG EMBEDDING_BACKEND=onnxruntime`) | **`190.7 MB` RSS / `196.7 MB` private** (`224.5 MB` peak RSS, `micro_bs=8`, arena off) | **`1.000000` (`max_abs_diff = 0.000000`)** |
+| `sentence_transformers` | `requirements-pytorch.txt` (PyTorch CPU) | `model.safetensors` | Local fallback (when `VERCEL` unset) | `~1,213–1,320 MB` private | `1.000000` (reference) |
+| `onnxruntime` | `pyproject.toml` / `requirements-onnx.txt` (**no PyTorch**) | Official `onnx/model.onnx` FP32 | **Vercel (`VERCEL=1`)** & Docker default | **`192.2 MB` RSS / `197.5 MB` private** (`227.9 MB` peak RSS) | **`1.000000` (`max_abs_diff = 0.000000`)** |
 
 ## Pinned ONNX Model Assets (Verified SHA-256)
-Downloaded at Docker build time via `download_onnx_model.py` (stdlib only — never committed to Git):
+Downloaded into `/tmp/nexadocs_onnx` (Vercel) or `~/.cache/nexadocs_onnx` (local) via stdlib-only `download_onnx_model.py` (never committed to Git):
 - Repository: `sentence-transformers/all-MiniLM-L6-v2`
 - Revision: `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`
 - `onnx/model.onnx` (`90,405,214` B) — SHA-256: `6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452`
 - `tokenizer.json` (`466,247` B) — SHA-256: `be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037`
 
-## Environment Variables
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `EMBEDDING_SERVICE_SECRET` | *(required)* | Shared Bearer token verified with `hmac.compare_digest` (`503` if unset) |
-| `EMBEDDING_BACKEND` | `sentence_transformers` (in `main.py`) / `onnxruntime` (in `Dockerfile`) | Backend selection |
-| `EMBEDDING_MICRO_BATCH_SIZE` | `8` | Micro-batch size cap inside ONNX `encode()` to bound peak activation RAM |
-| `EMBEDDING_MAX_SEQ_LENGTH` | `256` | Token truncation length (matches `sentence_bert_config.json`) |
-| `EMBEDDING_INTRA_OP_THREADS` / `EMBEDDING_INTER_OP_THREADS` | `1` / `1` | CPU thread limits |
-| `EMBEDDING_ORT_ENABLE_ARENA` | `false` | Disables ORT CPU memory arena & pattern cache (saves `~21 MB` RSS / `~29 MB` private at steady state) |
-| `EMBEDDING_PRELOAD` | `false` | Keep `false` on Render Free so `/health` responds immediately before first `/embed` |
-| `EMBEDDING_MODEL_CACHE_DIR` | `/app/model_cache` (in `Dockerfile`) | Local cache path outside Git |
-| `EMBEDDING_ONNX_MODEL_PATH` / `EMBEDDING_ONNX_TOKENIZER_PATH` | *(unset)* | Explicit override paths for cached assets |
-| `PORT` | `7860` (in `Dockerfile`) | HTTP bind port (automatically injected by Render) |
-
 ## Security
-- Every `POST /embed` request requires `Authorization: Bearer <EMBEDDING_SERVICE_SECRET>`.
-- Never expose `EMBEDDING_SERVICE_SECRET` in browser/frontend code (`NEXT_PUBLIC_*`).
+- Every `POST /embed` request requires `Authorization: Bearer <EMBEDDING_SERVICE_SECRET>` (constant-time `hmac.compare_digest`; `503` if unset, `401` if invalid).
+- Server-to-server HTTPS only from Project A (`web/`) Route Handlers; never expose `EMBEDDING_SERVICE_SECRET` in `NEXT_PUBLIC_*`.
 - `docs_url` and `redoc_url` are disabled; request text, local paths, and secrets are never logged.
 
 ## Local Run
 
-### PyTorch Fallback (Default)
+### PyTorch Fallback (Default Locally)
 ```powershell
 py -3.14 services/embedding_service/run_local.py
 ```
@@ -50,26 +51,8 @@ py -3.14 services/embedding_service/download_onnx_model.py
 py -3.14 services/embedding_service/run_local.py
 ```
 
-## Render Free Deployment Configuration (Docker, 512 MB RAM)
-
-> **Important:** Windows benchmark results do **not** guarantee Linux container memory limits. Build and verify the Linux Docker image on a Docker-capable machine before declaring production readiness.
-
-1. Create a **New Web Service** on Render from `https://github.com/prathyushcm/NexaDocs` (`main`).
-2. Settings:
-   - **Root Directory:** `services/embedding_service`
-   - **Runtime:** `Docker` (uses `Dockerfile`, defaulting `EMBEDDING_BACKEND=onnxruntime` with zero PyTorch)
-   - **Instance Type:** `Free` (`512 MB` RAM, ~`0.1` vCPU, `750 hrs/mo`)
-   - **Health Check Path:** `/health`
-3. Environment Variables (set privately inside Render Dashboard):
-   - `EMBEDDING_BACKEND=onnxruntime`
-   - `EMBEDDING_SERVICE_SECRET=<same random 32-byte secret configured in Vercel>`
-   - `EMBEDDING_MICRO_BATCH_SIZE=8`
-   - `EMBEDDING_ORT_ENABLE_ARENA=false`
-   - `EMBEDDING_INTRA_OP_THREADS=1`
-   - `EMBEDDING_INTER_OP_THREADS=1`
-   - `EMBEDDING_PRELOAD=false`
-4. Expected Render Free limitations:
-   - Sleeps after **15 minutes** of inactivity; cold wake takes **~50–60 seconds** (note: Next.js upload/chat timeouts may need to tolerate a wake-up probe if the service is asleep).
-   - Shared **~0.1 vCPU**: a 64-chunk ingestion batch will be slower than local desktop CPU (`~5 s` locally → potentially `20–50 s` on `0.1` vCPU).
-   - `512 MB` hard RAM limit: Linux container peak RSS must be verified with `docker stats` / Render metrics before production sign-off.
-5. Set `EMBEDDING_SERVICE_URL=https://<your-render-service>.onrender.com` inside **Vercel → Project Settings → Environment Variables** (never use `localhost`).
+## Vercel Hobby Fluid Compute Limits (Verified 2026)
+- **Memory / CPU:** `2 GB` RAM / `1 vCPU` (`~9×` headroom over `~228 MB` peak ONNX RSS)
+- **Max Duration:** `300 s` default/max on Fluid Compute (`vercel.json` pins `maxDuration: 60` to match Next.js caller timeout)
+- **Uncompressed Python Bundle Limit:** `500 MB` standard (estimated ONNX transitive deps `~154 MB`, leaving `>345 MB` headroom; Fluid Compute Large Functions beta supports up to `5 GB`)
+- **Writable `/tmp`:** `500 MB` ephemeral per instance (`model.onnx` + `tokenizer.json` = `86.7 MB`, leaving `>413 MB` free)

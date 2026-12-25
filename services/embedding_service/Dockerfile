@@ -19,14 +19,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt requirements-onnx.txt download_onnx_model.py ./
+COPY requirements-pytorch.txt requirements-onnx.txt download_onnx_model.py ./
 
 RUN if [ "$EMBEDDING_BACKEND" = "onnxruntime" ]; then \
       pip install --no-cache-dir -r requirements-onnx.txt \
       && python download_onnx_model.py; \
     else \
       pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
-      && pip install --no-cache-dir -r requirements.txt; \
+      && pip install --no-cache-dir -r requirements-pytorch.txt; \
     fi
 
 COPY main.py ./

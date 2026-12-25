@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+.env.*
+*.onnx
+model_cache/
+test_service.py
+run_local.py
+Dockerfile
+.dockerignore
+README.md
+requirements-pytorch.txt
+requirements-onnx.txt

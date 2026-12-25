@@ -1,0 +1,21 @@
+[project]
+name = "nexadocs-embedding-service"
+version = "1.2.0"
+description = "NexaDocs 384-dim all-MiniLM-L6-v2 ONNX Runtime FP32 embedding API for Vercel Python"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn>=0.30.0,<1.0.0",
+    "numpy>=1.26.0,<3.0.0",
+    "pydantic>=2.7.0,<3.0.0",
+    "onnxruntime>=1.20.0,<2.0.0",
+    "tokenizers>=0.20.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+pytorch = [
+    "sentence-transformers>=3.0.0",
+]
+
+[tool.vercel]
+entrypoint = "main:app"

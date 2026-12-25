@@ -65,6 +65,16 @@ def _download_verified(url: str, dest: Path, expected_sha256: str) -> Path:
     return dest
 
 
+def resolve_default_cache_dir() -> Path:
+    explicit = os.getenv("EMBEDDING_MODEL_CACHE_DIR", "").strip()
+    if explicit:
+        return Path(explicit)
+    # Vercel Functions have a read-only app filesystem and 500 MB writable /tmp.
+    if os.getenv("VERCEL", "").strip():
+        return Path("/tmp/nexadocs_onnx")
+    return Path.home() / ".cache" / "nexadocs_onnx"
+
+
 def ensure_onnx_assets(
     cache_dir: str | Path | None = None,
     repo_id: str | None = None,
@@ -72,11 +82,7 @@ def ensure_onnx_assets(
     expected_onnx_sha256: str | None = None,
     expected_tokenizer_sha256: str | None = None,
 ) -> tuple[Path, Path]:
-    resolved_dir = Path(
-        cache_dir
-        or os.getenv("EMBEDDING_MODEL_CACHE_DIR", "").strip()
-        or (Path.home() / ".cache" / "nexadocs_onnx")
-    )
+    resolved_dir = Path(cache_dir) if cache_dir else resolve_default_cache_dir()
     resolved_repo = (repo_id or os.getenv("EMBEDDING_HF_REPO_ID", DEFAULT_HF_REPO_ID)).strip()
     resolved_rev = (revision or os.getenv("EMBEDDING_HF_REVISION", DEFAULT_HF_REVISION)).strip()
 

@@ -52,6 +52,16 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     return default
 
 
+def _resolve_default_backend() -> str:
+    explicit = os.getenv("EMBEDDING_BACKEND", "").strip().lower()
+    if explicit:
+        return explicit
+    # Production Vercel Python runtime always uses lightweight ONNX FP32 by default.
+    if os.getenv("VERCEL", "").strip():
+        return "onnxruntime"
+    return "sentence_transformers"
+
+
 MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME", "all-MiniLM-L6-v2").strip() or "all-MiniLM-L6-v2"
 EXPECTED_DIM = 384
 MAX_BATCH_SIZE = max(1, int(os.getenv("EMBEDDING_MAX_BATCH_SIZE", "64")))
@@ -64,7 +74,7 @@ INTER_OP_THREADS = max(1, min(int(os.getenv("EMBEDDING_INTER_OP_THREADS", "1")),
 ORT_ENABLE_ARENA = _parse_bool_env("EMBEDDING_ORT_ENABLE_ARENA", False)
 PRELOAD_MODEL = _parse_bool_env("EMBEDDING_PRELOAD", False)
 SERVICE_SECRET = os.getenv("EMBEDDING_SERVICE_SECRET", "").strip()
-BACKEND = os.getenv("EMBEDDING_BACKEND", "sentence_transformers").strip().lower()
+BACKEND = _resolve_default_backend()
 ONNX_MODEL_PATH = os.getenv("EMBEDDING_ONNX_MODEL_PATH", "").strip()
 ONNX_TOKENIZER_PATH = os.getenv("EMBEDDING_ONNX_TOKENIZER_PATH", "").strip()
 MODEL_CACHE_DIR = os.getenv("EMBEDDING_MODEL_CACHE_DIR", "").strip()
@@ -314,9 +324,18 @@ class EmbedResponse(BaseModel):
     embeddings: list[list[float]]
 
 
+def _is_onnx_cache_warm() -> bool:
+    if ONNX_MODEL_PATH and ONNX_TOKENIZER_PATH:
+        return Path(ONNX_MODEL_PATH).is_file() and Path(ONNX_TOKENIZER_PATH).is_file()
+    from download_onnx_model import resolve_default_cache_dir
+
+    cache_dir = Path(MODEL_CACHE_DIR) if MODEL_CACHE_DIR else resolve_default_cache_dir()
+    return (cache_dir / "model.onnx").is_file() and (cache_dir / "tokenizer.json").is_file()
+
+
 @app.get("/health")
 def health() -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "status": "ok",
         "model": MODEL_NAME,
         "dimension": EXPECTED_DIM,
@@ -326,6 +345,9 @@ def health() -> dict[str, object]:
         "micro_batch_size": MICRO_BATCH_SIZE,
         "max_seq_length": MAX_SEQ_LENGTH,
     }
+    if BACKEND == "onnxruntime":
+        payload["onnx_cache_warm"] = _is_onnx_cache_warm()
+    return payload
 
 
 @app.post("/embed", response_model=EmbedResponse, dependencies=[Depends(_verify_auth)])

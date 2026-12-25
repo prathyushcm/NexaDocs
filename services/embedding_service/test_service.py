@@ -51,6 +51,45 @@ def test_default_backend_remains_sentence_transformers() -> None:
     assert emb_main.ORT_ENABLE_ARENA is False
 
 
+def test_vercel_runtime_defaults_and_packaging(monkeypatch: pytest.MonkeyPatch) -> None:
+    service_dir = Path(__file__).resolve().parent
+    # Legacy requirements.txt must stay removed so Vercel cannot accidentally install PyTorch.
+    assert not (service_dir / "requirements.txt").exists()
+    assert (service_dir / "requirements-pytorch.txt").is_file()
+    assert (service_dir / "requirements-onnx.txt").is_file()
+    assert (service_dir / ".python-version").read_text(encoding="utf-8").strip() == "3.12"
+
+    pyproject = (service_dir / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'entrypoint = "main:app"' in pyproject
+    # Ensure sentence-transformers/torch only live in optional-dependencies, not main dependencies.
+    main_section = pyproject.split("[project.optional-dependencies]", 1)[0]
+    assert "onnxruntime" in main_section
+    assert "tokenizers" in main_section
+    assert "sentence-transformers" not in main_section
+    assert "torch" not in main_section
+
+    vercel_cfg = json.loads((service_dir / "vercel.json").read_text(encoding="utf-8"))
+    assert vercel_cfg["functions"]["main.py"]["maxDuration"] == 60
+    assert "test_service.py" in vercel_cfg["functions"]["main.py"]["excludeFiles"]
+    assert "download_onnx_model.py" not in vercel_cfg["functions"]["main.py"]["excludeFiles"]
+
+    # When VERCEL=1 and explicit overrides are unset, select ONNX and writable /tmp cache.
+    monkeypatch.delenv("EMBEDDING_BACKEND", raising=False)
+    monkeypatch.delenv("EMBEDDING_MODEL_CACHE_DIR", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    assert emb_main._resolve_default_backend() == "onnxruntime"
+    assert download_onnx_model.resolve_default_cache_dir().as_posix() == "/tmp/nexadocs_onnx"
+
+    # Explicit env override still wins on Vercel.
+    monkeypatch.setenv("EMBEDDING_BACKEND", "sentence_transformers")
+    assert emb_main._resolve_default_backend() == "sentence_transformers"
+
+    # Without VERCEL set, local fallback default remains sentence_transformers.
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_BACKEND", raising=False)
+    assert emb_main._resolve_default_backend() == "sentence_transformers"
+
+
 def test_health_and_auth_and_embedding_normalization(monkeypatch: pytest.MonkeyPatch) -> None:
     _reset_rate_buckets()
     monkeypatch.setattr(emb_main, "SERVICE_SECRET", "test-shared-secret")

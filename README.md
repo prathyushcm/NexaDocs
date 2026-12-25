@@ -111,7 +111,8 @@ Open **http://localhost:3000**.
 cd D:\Projects\document-qa-assistant\services\embedding_service
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements-onnx.txt
+# (Optional local PyTorch fallback: pip install -r requirements-pytorch.txt)
 $env:EMBEDDING_SERVICE_SECRET = "replace-with-random-32-byte-secret"
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
