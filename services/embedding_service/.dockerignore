@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.onnx
+model_cache/
+.env
+.env.*
+test_service.py
+run_local.py
+README.md

@@ -37,6 +37,8 @@ vector_db/*
 !vector_db/.gitkeep
 *.faiss
 *.index
+*.onnx
+model_cache/
 
 # Logs & temporary files
 *.log

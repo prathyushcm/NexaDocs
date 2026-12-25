@@ -1,44 +1,75 @@
 # NexaDocs 384-dim Embedding Service (FastAPI)
 
-Lightweight Python microservice serving **exact `all-MiniLM-L6-v2` (384-dim, L2-normalized)** vectors compatible with NexaDocs' existing Supabase `pgvector` schema (`document_embeddings` and `public.match_document_chunks`).
+Lightweight Python microservice serving **`sentence-transformers/all-MiniLM-L6-v2` (384-dim, L2-normalized)** vectors compatible with NexaDocs' existing Supabase `pgvector` schema (`document_embeddings` and `public.match_document_chunks`).
 
-## Measured Local Memory Footprint
-Measured live on Python 3.14 (Windows, CPU-only inference with `all-MiniLM-L6-v2` loaded):
-- **Private committed memory:** **~1,320 MB (1.32 GB)**
-- **Verdict:** **512 MB RAM free tiers (Render Free / Koyeb Free) are likely to OOM** when running PyTorch `sentence-transformers`. Use a host with >= 2 GB RAM (e.g., Hugging Face Spaces CPU Basic at 16 GB RAM if eligible on your account).
+## Supported Backends (`EMBEDDING_BACKEND`)
+
+| Backend | Dependencies | Model File | Default | Typical Memory (Windows Local) | Cosine Parity vs PyTorch |
+| --- | --- | --- | --- | --- | --- |
+| `sentence_transformers` | `requirements.txt` (PyTorch CPU) | `model.safetensors` | **Yes (local fallback)** | `~1,213–1,320 MB` private | `1.000000` (reference) |
+| `onnxruntime` | `requirements-onnx.txt` (**no PyTorch**) | Official `onnx/model.onnx` FP32 | Docker default (`ARG EMBEDDING_BACKEND=onnxruntime`) | **`190.7 MB` RSS / `196.7 MB` private** (`224.5 MB` peak RSS, `micro_bs=8`, arena off) | **`1.000000` (`max_abs_diff = 0.000000`)** |
+
+## Pinned ONNX Model Assets (Verified SHA-256)
+Downloaded at Docker build time via `download_onnx_model.py` (stdlib only — never committed to Git):
+- Repository: `sentence-transformers/all-MiniLM-L6-v2`
+- Revision: `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`
+- `onnx/model.onnx` (`90,405,214` B) — SHA-256: `6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452`
+- `tokenizer.json` (`466,247` B) — SHA-256: `be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037`
+
+## Environment Variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EMBEDDING_SERVICE_SECRET` | *(required)* | Shared Bearer token verified with `hmac.compare_digest` (`503` if unset) |
+| `EMBEDDING_BACKEND` | `sentence_transformers` (in `main.py`) / `onnxruntime` (in `Dockerfile`) | Backend selection |
+| `EMBEDDING_MICRO_BATCH_SIZE` | `8` | Micro-batch size cap inside ONNX `encode()` to bound peak activation RAM |
+| `EMBEDDING_MAX_SEQ_LENGTH` | `256` | Token truncation length (matches `sentence_bert_config.json`) |
+| `EMBEDDING_INTRA_OP_THREADS` / `EMBEDDING_INTER_OP_THREADS` | `1` / `1` | CPU thread limits |
+| `EMBEDDING_ORT_ENABLE_ARENA` | `false` | Disables ORT CPU memory arena & pattern cache (saves `~21 MB` RSS / `~29 MB` private at steady state) |
+| `EMBEDDING_PRELOAD` | `false` | Keep `false` on Render Free so `/health` responds immediately before first `/embed` |
+| `EMBEDDING_MODEL_CACHE_DIR` | `/app/model_cache` (in `Dockerfile`) | Local cache path outside Git |
+| `EMBEDDING_ONNX_MODEL_PATH` / `EMBEDDING_ONNX_TOKENIZER_PATH` | *(unset)* | Explicit override paths for cached assets |
+| `PORT` | `7860` (in `Dockerfile`) | HTTP bind port (automatically injected by Render) |
 
 ## Security
-- Every `POST /embed` request requires `Authorization: Bearer <EMBEDDING_SERVICE_SECRET>` (constant-time `hmac.compare_digest`).
+- Every `POST /embed` request requires `Authorization: Bearer <EMBEDDING_SERVICE_SECRET>`.
 - Never expose `EMBEDDING_SERVICE_SECRET` in browser/frontend code (`NEXT_PUBLIC_*`).
-- `docs_url` and `redoc_url` are disabled; request text is never logged.
+- `docs_url` and `redoc_url` are disabled; request text, local paths, and secrets are never logged.
 
-## Local Run (Reads Secret & Port From `web/.env.local` Without Printing)
+## Local Run
 
+### PyTorch Fallback (Default)
 ```powershell
 py -3.14 services/embedding_service/run_local.py
 ```
 
-Default local port is `8001` (matching `EMBEDDING_SERVICE_URL=http://127.0.0.1:8001` in `web/.env.local`).
+### ONNX Runtime Locally
+```powershell
+$env:EMBEDDING_BACKEND = "onnxruntime"
+py -3.14 services/embedding_service/download_onnx_model.py
+py -3.14 services/embedding_service/run_local.py
+```
 
-## Free Hosting Comparison (Verified Current Constraints — 2026)
+## Render Free Deployment Configuration (Docker, 512 MB RAM)
 
-| Provider | Free Resources | Sleep / Cold Start | Credit Card / Plan Note | Verdict for PyTorch `all-MiniLM-L6-v2` (~1.32 GB) |
-| --- | --- | --- | --- | --- |
-| **Hugging Face Spaces (CPU Basic)** | 2 vCPU, **16 GB RAM**, 50 GB ephemeral disk | Sleeps on inactivity (~30–60s cold start) | `$0/hr`, but active Docker/Gradio Space creation may require account standing or PRO (`$9/mo`) | **Only zero-cost tier with enough RAM** if available on your HF account |
-| **Render (Free Web Service)** | Shared CPU, **512 MB RAM** | Sleeps after 15 min (~30–60s cold start) | No credit card required | **Risk of OOM** (PyTorch committed ~1.32 GB) |
-| **Koyeb (Free Web Service)** | 0.1 vCPU, **512 MB RAM** | Sleeps after 1 hr | Card/plan restrictions apply | **Risk of OOM** & eligibility limits |
-| **Hugging Face Inference Router API** | Serverless HTTP | Minimal | Free tier gives **`$0.00`** monthly credits (`HTTP 402` without credits) | **Requires paid credits/PRO** |
+> **Important:** Windows benchmark results do **not** guarantee Linux container memory limits. Build and verify the Linux Docker image on a Docker-capable machine before declaring production readiness.
 
-## Hugging Face Spaces Docker Deployment Steps (When Approved)
-1. Create a new **private or public Docker Space** using **CPU Basic (2 vCPU, 16 GB RAM)** if eligible free on your account.
-2. Upload `Dockerfile`, `main.py`, `requirements.txt`, and a `README.md` starting with:
-   ```yaml
-   ---
-   title: NexaDocs Embedding Service
-   sdk: docker
-   app_port: 7860
-   ---
-   ```
-3. In Space **Settings → Variables and secrets**, add Secret `EMBEDDING_SERVICE_SECRET` (a strong random 32-byte value).
-4. Once `Running`, set production `EMBEDDING_SERVICE_URL=https://<your-space-url>` and the exact matching `EMBEDDING_SERVICE_SECRET` inside **Vercel → Project Settings → Environment Variables**.
-5. Verify `GET /health` (`200`, `auth_configured: true`) and an authenticated `POST /embed` before launching Vercel.
+1. Create a **New Web Service** on Render from `https://github.com/prathyushcm/NexaDocs` (`main`).
+2. Settings:
+   - **Root Directory:** `services/embedding_service`
+   - **Runtime:** `Docker` (uses `Dockerfile`, defaulting `EMBEDDING_BACKEND=onnxruntime` with zero PyTorch)
+   - **Instance Type:** `Free` (`512 MB` RAM, ~`0.1` vCPU, `750 hrs/mo`)
+   - **Health Check Path:** `/health`
+3. Environment Variables (set privately inside Render Dashboard):
+   - `EMBEDDING_BACKEND=onnxruntime`
+   - `EMBEDDING_SERVICE_SECRET=<same random 32-byte secret configured in Vercel>`
+   - `EMBEDDING_MICRO_BATCH_SIZE=8`
+   - `EMBEDDING_ORT_ENABLE_ARENA=false`
+   - `EMBEDDING_INTRA_OP_THREADS=1`
+   - `EMBEDDING_INTER_OP_THREADS=1`
+   - `EMBEDDING_PRELOAD=false`
+4. Expected Render Free limitations:
+   - Sleeps after **15 minutes** of inactivity; cold wake takes **~50–60 seconds** (note: Next.js upload/chat timeouts may need to tolerate a wake-up probe if the service is asleep).
+   - Shared **~0.1 vCPU**: a 64-chunk ingestion batch will be slower than local desktop CPU (`~5 s` locally → potentially `20–50 s` on `0.1` vCPU).
+   - `512 MB` hard RAM limit: Linux container peak RSS must be verified with `docker stats` / Render metrics before production sign-off.
+5. Set `EMBEDDING_SERVICE_URL=https://<your-render-service>.onrender.com` inside **Vercel → Project Settings → Environment Variables** (never use `localhost`).
